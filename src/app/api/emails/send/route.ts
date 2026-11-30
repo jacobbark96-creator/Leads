@@ -40,6 +40,7 @@ export async function POST(req: Request) {
     const processedBody = isHtml ? body : body.replace(/\n/g, '<br/>');
 
     let fullBody = processedBody;
+    let sentGmailMessageId: string | null = null;
     const logoUrl = (user as any).divisions?.logo_url;
 
     // --- SEND VIA RESEND FOR SPECIFIC EMAIL ---
@@ -184,6 +185,9 @@ export async function POST(req: Request) {
         console.error('Gmail API Error:', errorData);
         return NextResponse.json({ error: 'Failed to send email via Gmail' }, { status: 500 });
       }
+
+      const sendData = await sendResponse.json();
+      sentGmailMessageId = sendData?.id || null;
     }
 
     // 4. Log interaction in lead_notes
@@ -194,6 +198,7 @@ export async function POST(req: Request) {
         user_id: userId,
         author_name: user.name || 'System',
         content: `✉️ Sent Email: ${subject}\n\n---\n\n${body}`,
+        gmail_message_id: sentGmailMessageId,
         internal_only: true,
         attachments: [],
         mentions: []

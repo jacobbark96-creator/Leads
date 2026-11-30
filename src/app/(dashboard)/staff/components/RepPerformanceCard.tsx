@@ -61,7 +61,10 @@ export const RepPerformanceCard = ({ monitoringData }: { monitoringData?: any })
             avgCallSeconds = myRepData.avgDuration || 0;
           }
         } else {
-          const callRes = await fetch('/api/twilio/monitoring?dateRange=today');
+          const { data: { session } } = await supabase.auth.getSession();
+          const callRes = await fetch('/api/twilio/monitoring?dateRange=today', {
+            headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}
+          });
           if (callRes.ok) {
             const callData = await callRes.json();
             const myRepData = callData.representatives?.find((r: any) => r.id === profile.id);

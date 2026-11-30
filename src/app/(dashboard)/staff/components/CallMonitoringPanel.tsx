@@ -77,7 +77,10 @@ export const CallMonitoringPanel = ({ monitoringData }: { monitoringData?: any }
 
     const fetchMonitoringData = async () => {
       try {
-        const res = await fetch('/api/twilio/monitoring?dateRange=today');
+        const { data: { session } } = await supabase.auth.getSession();
+        const res = await fetch('/api/twilio/monitoring?dateRange=today', {
+          headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}
+        });
         if (!res.ok) throw new Error('Failed to fetch monitoring data');
         
         const data = await res.json();

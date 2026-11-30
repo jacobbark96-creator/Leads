@@ -33,6 +33,11 @@ const stringToColor = (str: string) => {
   return '#' + '00000'.substring(0, 6 - c.length) + c;
 };
 
+// Statuses that count as "sold" (i.e. at or past the marketed stage)
+const SOLD_STATUSES = ['sold', 'sat', 'proposal', 'won'];
+const isSoldLead = (lead: any) =>
+  SOLD_STATUSES.includes(lead?.status) || lead?.marked_as_sold === true;
+
 function QualifiedLeadsContent() {
   const { profile } = useAuthStore();
   const { activeDivisionId } = useDivisionStore();
@@ -119,11 +124,12 @@ function QualifiedLeadsContent() {
 
       // Apply Main Filter (Slider)
       if (mainFilter === 'marketed') {
-        query = query.eq('is_marketed', true).neq('status', 'sold');
+        // Currently in the marketed stage only — sold/sat/proposal leads belong in the Sold tab
+        query = query.eq('is_marketed', true).in('status', ['marketplace', 'qualified']);
       } else if (mainFilter === 'qualified') {
         query = query.in('status', ['qualified', 'marketplace']).eq('is_marketed', false);
       } else if (mainFilter === 'sold') {
-        query = query.eq('status', 'sold');
+        query = query.or(`status.in.(${SOLD_STATUSES.join(',')}),marked_as_sold.eq.true`);
       } else if (mainFilter === 'sales') {
         query = query.eq('status', 'awaiting_sales');
       }
@@ -145,11 +151,11 @@ function QualifiedLeadsContent() {
 
         // Apply same Main Filter to count
         if (mainFilter === 'marketed') {
-          countQuery = countQuery.eq('is_marketed', true).neq('status', 'sold');
+          countQuery = countQuery.eq('is_marketed', true).in('status', ['marketplace', 'qualified']);
         } else if (mainFilter === 'qualified') {
           countQuery = countQuery.in('status', ['qualified', 'marketplace']).eq('is_marketed', false);
         } else if (mainFilter === 'sold') {
-          countQuery = countQuery.eq('status', 'sold');
+          countQuery = countQuery.or(`status.in.(${SOLD_STATUSES.join(',')}),marked_as_sold.eq.true`);
         } else if (mainFilter === 'sales') {
           countQuery = countQuery.eq('status', 'awaiting_sales');
         }
@@ -852,7 +858,7 @@ function QualifiedLeadsContent() {
                       )}
                       
                       <td className="py-3 px-4">
-                        {lead.status === 'sold' ? (
+                        {isSoldLead(lead) ? (
                           <span className="inline-flex items-center px-2 py-1 rounded text-[11px] font-bold bg-green-100 text-green-800 border border-green-200">
                             Sold
                           </span>
@@ -883,7 +889,7 @@ function QualifiedLeadsContent() {
                       
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-2">
-                          {lead.status === 'sold' ? (
+                          {isSoldLead(lead) ? (
                             <button
                               onClick={() => setSoldLeadDetails(lead)}
                               className="text-[10px] font-bold rounded px-2.5 py-1.5 border border-transparent shadow-sm text-white bg-green-600 hover:bg-green-700 transition-colors"
@@ -996,7 +1002,7 @@ function QualifiedLeadsContent() {
                         </div>
                       </div>
                       <div className="shrink-0">
-                        {lead.status === 'sold' ? (
+                        {isSoldLead(lead) ? (
                           <span className="inline-flex items-center px-2 py-1 rounded text-[10px] font-bold bg-green-100 text-green-800 border border-green-200">
                             Sold
                           </span>
@@ -1040,7 +1046,7 @@ function QualifiedLeadsContent() {
                     </div>
 
                     <div className="flex flex-wrap gap-2 pt-3 border-t border-gray-50">
-                      {lead.status === 'sold' ? (
+                      {isSoldLead(lead) ? (
                         <button
                           onClick={() => setSoldLeadDetails(lead)}
                           className="flex-1 px-3 py-2 bg-green-600 text-white rounded-lg text-xs font-bold hover:bg-green-700 transition-colors"

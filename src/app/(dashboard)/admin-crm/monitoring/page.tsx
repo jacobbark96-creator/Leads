@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '@/store/authStore';
+import { supabase } from '@/lib/supabase';
 import { Activity, Phone, Clock, FileAudio, Users, AlertCircle, ChevronRight, ArrowLeft, Download } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -94,7 +95,10 @@ export default function MonitoringTab() {
     const fetchMonitoringData = async (isBackground = false) => {
       try {
         if (!isBackground) setLoading(true);
-        const res = await fetch(`/api/twilio/monitoring?dateRange=${dateRange}`);
+        const { data: { session } } = await supabase.auth.getSession();
+        const res = await fetch(`/api/twilio/monitoring?dateRange=${dateRange}`, {
+          headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}
+        });
         if (!res.ok) {
           throw new Error('Failed to fetch monitoring data');
         }

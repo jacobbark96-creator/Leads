@@ -16,6 +16,26 @@ export async function GET(request: Request) {
     const authHeader = 'Basic ' + btoa(`${twilioSid}:${twilioToken}`);
     const supabaseAdmin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 
+    // Resolve the requesting user (optional). Used to gate super admin call recordings.
+    let requesterEmail = '';
+    let requesterId = '';
+    const requestAuthHeader = request.headers.get('authorization');
+    if (requestAuthHeader?.toLowerCase().startsWith('bearer ')) {
+      const token = requestAuthHeader.slice(7);
+      const { data: { user: authUser } } = await supabaseAdmin.auth.getUser(token);
+      if (authUser) {
+        requesterId = authUser.id;
+        const { data: requesterProfile } = await supabaseAdmin
+          .from('users')
+          .select('email')
+          .eq('id', authUser.id)
+          .single();
+        requesterEmail = (requesterProfile?.email || '').toLowerCase();
+      }
+    }
+    // Only Jake (or the super admin themselves) may listen to a super admin's call recordings.
+    const isJake = requesterEmail === 'jake@openlead.co.uk';
+
     const { data: users, error: usersError } = await supabaseAdmin
       .from('users')
       .select('id, name, twilio_number, role')
@@ -210,6 +230,19 @@ export async function GET(request: Request) {
           }
         }
       });
+    });
+
+    // Super admin recordings are private: only Jake, or the super admin themselves, may listen.
+    // Everyone else (including other super admins) gets the recording stripped.
+    repSummaries.forEach(rep => {
+      if (rep.role === 'super_admin') {
+        const isSelf = !!requesterId && rep.id === requesterId;
+        if (!isJake && !isSelf) {
+          rep.logs.forEach((log: any) => {
+            log.recordingUrl = null;
+          });
+        }
+      }
     });
 
     const globalAvgDuration = totalGlobalCalls > 0 ? Math.floor(totalGlobalDuration / totalGlobalCalls) : 0;

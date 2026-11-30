@@ -21,6 +21,12 @@ async function getAccessToken(refreshToken: string) {
   return data.access_token;
 }
 
+function extractEmails(text: string): string[] {
+  if (!text) return [];
+  const matches = text.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g);
+  return matches ? matches.map((e) => e.toLowerCase()) : [];
+}
+
 export async function GET(req: Request) {
   // Simple auth check via secret header
   const authHeader = req.headers.get('authorization');
@@ -131,6 +137,80 @@ export async function GET(req: Request) {
                 });
             } else {
                 console.error('Error inserting synced note:', insertError);
+            }
+          }
+        }
+
+        // 7. Scan the SENT box (OAuth) for outgoing emails and log them against matching leads
+        const sentListRes = await fetch(
+          `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=label:SENT newer_than:2d&maxResults=50`,
+          { headers: { Authorization: `Bearer ${accessToken}` } }
+        );
+
+        if (!sentListRes.ok) {
+          console.error(`Failed to list sent messages for user ${user.id}`);
+        } else {
+          const { messages: sentMessages = [] } = await sentListRes.json();
+
+          for (const msg of sentMessages) {
+            // Check if already synced
+            const { data: existingSent } = await supabaseAdmin
+              .from('lead_notes')
+              .select('id')
+              .eq('gmail_message_id', msg.id)
+              .maybeSingle();
+
+            if (existingSent) continue;
+
+            // Fetch recipient headers
+            const sentDetailRes = await fetch(
+              `https://gmail.googleapis.com/gmail/v1/users/me/messages/${msg.id}?format=metadata&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Bcc&metadataHeaders=Subject`,
+              { headers: { Authorization: `Bearer ${accessToken}` } }
+            );
+
+            if (!sentDetailRes.ok) continue;
+
+            const sentDetail = await sentDetailRes.json();
+            const sentHeaders = sentDetail.payload?.headers || [];
+            const headerValue = (name: string) =>
+              sentHeaders.find((h: any) => h.name === name)?.value || '';
+
+            const subject = headerValue('Subject') || 'No Subject';
+            const recipients = [
+              ...new Set([
+                ...extractEmails(headerValue('To')),
+                ...extractEmails(headerValue('Cc')),
+                ...extractEmails(headerValue('Bcc')),
+              ]),
+            ];
+
+            if (recipients.length === 0) continue;
+
+            // Match any recipient against a lead
+            const { data: sentLeads } = await supabaseAdmin
+              .from('leads')
+              .select('id, name, company')
+              .in('email', recipients)
+              .limit(1);
+
+            const sentLead = sentLeads?.[0];
+            if (!sentLead) continue;
+
+            const { error: sentInsertError } = await supabaseAdmin.from('lead_notes').insert({
+              lead_id: sentLead.id,
+              user_id: user.id,
+              author_name: user.name || 'Email Sync',
+              content: `✉️ Sent Email: ${subject}\n\nPreview: ${sentDetail.snippet || ''}`,
+              gmail_message_id: msg.id,
+              internal_only: false,
+              attachments: [],
+              mentions: []
+            });
+
+            if (!sentInsertError) {
+              totalSynced++;
+            } else {
+              console.error('Error inserting sent email note:', sentInsertError);
             }
           }
         }

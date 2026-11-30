@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '@/store/authStore';
+import { supabase } from '@/lib/supabase';
 import { Activity, Phone, Clock, ChevronRight, ArrowLeft, Play, Pause, FastForward } from 'lucide-react';
 import { GlassCard } from '@/components/dashboard/GlassCard';
 import toast from 'react-hot-toast';
@@ -104,7 +105,10 @@ export function RepMonitoringCard({ monitoringData }: { monitoringData?: any }) 
       try {
         if (!isBackground) setLoading(true);
         // Only fetch today's data for the staff hub card
-        const res = await fetch('/api/twilio/monitoring?dateRange=today');
+        const { data: { session } } = await supabase.auth.getSession();
+        const res = await fetch('/api/twilio/monitoring?dateRange=today', {
+          headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}
+        });
         if (!res.ok) throw new Error('Failed to fetch monitoring data');
         
         const data = await res.json();

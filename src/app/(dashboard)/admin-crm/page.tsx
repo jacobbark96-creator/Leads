@@ -20,6 +20,27 @@ import { SystemSettingsTab } from './components/SystemSettingsTab';
 import { TrialsTab } from './components/TrialsTab';
 import { CommissionSettingsTab } from './components/CommissionSettingsTab';
 
+// Columns that reference a user but do NOT cascade on delete. If any row still
+// points at the user, deleting them (ban / complete delete) fails with a
+// foreign key violation. Null them out first.
+const USER_REFERENCE_COLUMNS: Array<[string, string]> = [
+  ['leads', 'being_dialed_by'],
+  ['files', 'uploader_id'],
+  ['tasks', 'assignee_id'],
+  ['intranet_resources', 'created_by'],
+  ['company_news', 'created_by'],
+  ['magic_checkout_links', 'created_by'],
+  ['press_posts', 'author_id'],
+];
+
+async function clearUserReferences(userId: string) {
+  await Promise.all(
+    USER_REFERENCE_COLUMNS.map(([table, column]) =>
+      supabase.from(table).update({ [column]: null }).eq(column, userId)
+    )
+  );
+}
+
 export default function UserManagement() {
   const [activeTab, setActiveTab] = useState<'users' | 'client_monitoring' | 'stats' | 'background' | 'trials' | 'press' | 'feedback' | 'divisions' | 'finance' | 'concierge' | 'targets' | 'settings' | 'commission_settings'>('users');
   const [users, setUsers] = useState<UserProfile[]>([]);
@@ -135,8 +156,8 @@ export default function UserManagement() {
     if (!window.confirm('Are you sure you want to completely delete this user? They will be able to sign up again in the future.')) return;
     
     try {
-      // Clear any active dialer sessions for this user to prevent foreign key constraint errors
-      await supabase.from('leads').update({ being_dialed_by: null }).eq('being_dialed_by', userId);
+      // Clear references so the delete isn't blocked by foreign keys
+      await clearUserReferences(userId);
 
       const { error } = await supabase.rpc('delete_user_completely', { target_user_id: userId });
       if (error) throw error;
@@ -151,8 +172,8 @@ export default function UserManagement() {
     if (!window.confirm(`Are you sure you want to BAN ${email}? They will be deleted and NEVER be able to sign up again.`)) return;
     
     try {
-      // Clear any active dialer sessions for this user to prevent foreign key constraint errors
-      await supabase.from('leads').update({ being_dialed_by: null }).eq('being_dialed_by', userId);
+      // Clear references so the delete isn't blocked by foreign keys
+      await clearUserReferences(userId);
 
       const { error } = await supabase.rpc('ban_user_completely', { 
         target_user_id: userId,

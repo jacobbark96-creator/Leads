@@ -48,7 +48,10 @@ export default function StaffPortal() {
     
     const fetchMonitoring = async () => {
       try {
-        const res = await fetch('/api/twilio/monitoring?dateRange=today');
+        const { data: { session } } = await supabase.auth.getSession();
+        const res = await fetch('/api/twilio/monitoring?dateRange=today', {
+          headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}
+        });
         if (res.ok) {
           const data = await res.json();
           setMonitoringData(data);

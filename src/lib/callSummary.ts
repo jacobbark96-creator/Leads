@@ -7,7 +7,7 @@ import { GoogleGenAI, Type } from '@google/genai';
  * caller can mark the note as failed and move on.
  */
 
-const MODEL = process.env.GEMINI_SUMMARY_MODEL || 'gemini-2.5-flash-lite';
+const MODEL = process.env.GEMINI_SUMMARY_MODEL || 'gemini-3.5-flash-lite';
 
 const PROMPT = `You are an AI notetaker for a UK sales team.
 Listen to this phone call between a sales rep and a customer and write a short summary of the OUTCOME.

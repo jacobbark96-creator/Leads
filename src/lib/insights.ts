@@ -15,14 +15,42 @@ const MODEL = process.env.GEMINI_SUMMARY_MODEL || 'gemini-3.5-flash-lite';
 
 const PROMPT = `You analyse AI-generated summaries of sales calls from a UK solar sales team (both commercial and residential leads).
 You are given ONE AI summary of a sales call: a factual, machine-written record of what was discussed.
-Extract the following strictly from the text. Never invent anything.
+
+Your job is to surface the ACTUAL ISSUES the customer is facing - the real, underlying reasons - not the surface outcome of the call.
 
 For every notable thing the customer said, wanted, asked, or objected to, produce a topic with:
-- topic: a short canonical label of 2-4 words, written the same way every time so similar points share one label (always "Price too high", never "too expensive" / "can't afford").
+- topic: a short canonical label of 2-4 words, chosen from the CONTROLLED VOCABULARY below wherever it fits, so the same issue always gets the exact same label.
 - category: one of Price, Timing, Authority, Trust, Competition, Financing, Technical, Interest, Logistics, Other.
-- raw_phrase: the short quote or wording from the note this came from (max 15 words).
+- raw_phrase: the short quote or wording from the summary this came from (max 15 words).
 - sentiment: positive, neutral, or negative for that topic.
 - is_objection: true if it is a reason the customer is hesitant or pushing back.
+
+CRITICAL - extract the ROOT CAUSE, never just the disposition:
+- When a customer declines or says they are "not interested", find the reason they give and emit THAT as the topic.
+  Example: "not interested ... it's too expensive" -> emit "Cost too high". Do NOT also emit "Not interested".
+- Only use "Not interested - no reason given" when the summary records no reason at all.
+- Always prefer the most specific, actionable issue: "Cost too high" beats "Not interested"; "Already has solar" beats "Not interested".
+
+CRITICAL - only extract when there was a real conversation:
+- If the summary shows no real conversation (voicemail, no answer, automated message, wrong number, call ended before the customer spoke), return ZERO topics and set both flags false. Never use "Not interested - no reason given" for a call that did not connect.
+- When the customer DID speak, infer the reason from what they said even if it is brief or indirect:
+  - "works from home" / "no business premises" / "only has an office" -> "No business premises"
+  - "no need for solar" / "already energy efficient" -> "Already energy efficient"
+  - "not looking right now" / "keep my number in case" -> "Wants to wait"
+  - "take me off your list" / "stop calling me" -> "Distrust of sales calls"
+- Reserve "Not interested - no reason given" for calls where the customer stayed on the line, clearly declined, and gave no reason at all.
+
+CONTROLLED VOCABULARY (reuse these exact labels; only invent a new short label if none fits):
+Price: Cost too high, Budget constraints, Wants cheaper options
+Timing: Bad timing, Wants to wait, Life event pending
+Competition: Already has solar, Using another installer, Existing contract
+Trust: Distrust of sales calls, Bad past experience, Worried about company
+Authority: Not the decision maker, Needs spouse approval, Needs landlord approval
+Financing: Wants finance, No finance available, Wants grant or subsidy
+Technical: Roof unsuitable, Roof condition, Shading or obstruction, Electrical concerns, Already energy efficient
+Logistics: Rented property, No business premises, Wrong location, Planning or listed building, Property move
+Interest: Interested in solar, Wants a quote, Requested survey, Callback requested, Comparing options
+Other: General enquiry, Not interested - no reason given
 
 Also decide for the whole note:
 - is_receptive: true if the customer showed genuine interest or openness.
@@ -30,8 +58,9 @@ Also decide for the whole note:
 
 Rules:
 - Do not create topics for greetings, filler, or call admin (e.g. "reminder set", "uploaded a file", "call connected").
+- Never emit two topics that are duplicates or near-duplicates of the same issue in one note.
 - If there is no meaningful customer content, return zero topics and set both flags false.
-- Keep labels short and reusable.`;
+- Never invent details that are not in the summary.`;
 
 const SCHEMA = {
   type: Type.OBJECT,

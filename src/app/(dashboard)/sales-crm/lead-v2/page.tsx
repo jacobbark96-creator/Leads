@@ -3803,7 +3803,7 @@ function LeadDetailsV2Content() {
 
             {/* BUILDING DETAILS & NOTES ROW */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 flex-1 min-h-0">
-              <div className="bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5 flex flex-col h-auto md:h-full min-h-0">
+              <div className="bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5 flex flex-col h-auto md:h-full min-h-0 overflow-y-auto hide-scrollbar">
                 <div className="flex items-center justify-between mb-4 shrink-0">
                   <div className="flex items-center gap-3">
                     <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wider">Building Details</h3>
@@ -4270,79 +4270,219 @@ function LeadDetailsV2Content() {
                   <span className="px-2.5 py-1 bg-blue-50 text-blue-600 text-[11px] font-semibold rounded-md">EV Charging Potential</span>
                 </div>
               </div>
-              <div className={`${isBdLead ? 'p-0 overflow-hidden' : 'bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5'} flex flex-col h-auto md:h-full min-h-[400px]`}>
-                {isBdLead ? (
-                  <BdEmailSender lead={lead!} user={profile!} onSendSuccess={fetchLeadAndNotes} />
-                ) : (
-                  <>
-                    <h3 className="text-sm font-semibold text-gray-900 mb-4 uppercase tracking-wider shrink-0">Team Notes</h3>
-                    <div className="flex-1 flex flex-col min-h-0 bg-gray-50/50 rounded-lg border border-gray-100 overflow-hidden">
-                      <div className="flex-1 p-4 overflow-y-auto flex flex-col gap-4 max-h-[500px]" ref={notesEndRef}>
-                        {Array.isArray(notes) ? notes.filter(n => n.ai_summary || (!n.content.startsWith('📞') && !n.content.startsWith('✉️') && !n.content.startsWith('📅') && n.author_name !== 'System')).map(note => (
-                          note.ai_summary ? (
-                            <AiCallSummaryCard key={note.id} summary={note.ai_summary} createdAt={note.created_at} />
+              <div className="flex flex-col gap-4 min-h-0">
+                <div className="bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5 shrink-0">
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wider">Tasks</h3>
+                    <button onClick={() => setIsCalendarModalOpen(true)} className="text-blue-600 hover:text-blue-700 bg-blue-50 p-1 rounded-md transition-colors">
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex flex-col gap-3">
+                    {tasks && tasks.length > 0 ? (
+                      tasks.map(task => (
+                        <div key={task.id} className="flex items-start gap-2">
+                          {task.user_id === profile?.id ? (
+                            <input 
+                              type="checkbox" 
+                              className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 cursor-pointer" 
+                              onChange={() => handleCompleteTask(task.id)}
+                            />
                           ) : (
-                          <div key={note.id} className="flex gap-3">
-                            <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${note.is_pinned ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-600'}`}>
-                              {getInitials(note.author_name)}
-                            </div>
-                            <div className="flex flex-col flex-1">
-                              <div className="flex items-center justify-between mb-1">
-                                <div className="flex items-center gap-2">
-                                  <span className="text-sm font-bold text-gray-900">{note.author_name}</span>
-                                  <span className="text-xs text-gray-400">{formatNoteTimestamp(note.created_at)}</span>
-                                </div>
-                                <button onClick={() => togglePinNote(note.id, !!note.is_pinned)} className={`p-1 rounded hover:bg-gray-100 ${note.is_pinned ? 'text-amber-500' : 'text-gray-400'}`}>
-                                  <Pin className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                              <div className={`text-sm p-3 rounded-xl rounded-tl-none shadow-sm ${note.is_pinned ? 'bg-amber-50 border border-amber-200 text-amber-900' : 'bg-white border border-gray-200 text-gray-700'}`}>
-                                {note.content}
-                              </div>
-                            </div>
+                            <div className="mt-0.5 w-3.5 h-3.5 rounded border border-gray-300 bg-gray-100 flex-shrink-0" title="Only the creator can complete this task"></div>
+                          )}
+                          <div className="flex flex-col">
+                            <span className="text-xs font-medium text-gray-900">{task.content}</span>
+                            <span className={`text-[10px] font-medium ${new Date(task.reminder_at) < new Date() ? 'text-red-500' : 'text-gray-500'}`}>
+                              Due {new Date(task.reminder_at).toLocaleDateString()}
+                            </span>
                           </div>
-                          )
-                        )) : null}
-                        
-                        {typingUsers.length > 0 && (
-                          <div className="flex gap-3 items-center">
-                            <div className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center flex-shrink-0">
-                                <div className="flex gap-1">
-                                  <span className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce"></span>
-                                  <span className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '0.2s' }}></span>
-                                  <span className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '0.4s' }}></span>
-                                </div>
-                            </div>
-                            <span className="text-xs text-gray-500 italic">{typingUsers.join(', ')} {typingUsers.length === 1 ? 'is' : 'are'} typing...</span>
-                          </div>
-                        )}
-                      </div>
-                      <div className="p-3 bg-white border-t border-gray-200">
-                        <form onSubmit={submitNote} className="relative flex gap-2">
-                          <div className="relative flex-1">
-                            <textarea 
-                              value={newNote}
-                              onChange={onNoteInputChange}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' && !e.shiftKey) {
-                                  e.preventDefault();
-                                  submitNote(e as any);
-                                }
-                              }}
-                              className="w-full bg-gray-50 border border-gray-200 rounded-lg pl-3 pr-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:bg-white resize-none" 
-                              placeholder="Write a note..."
-                              rows={2}
-                            ></textarea>
-                          </div>
-                          <button type="submit" disabled={!newNote.trim()} className="self-end p-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 flex items-center justify-center">
-                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" /></svg>
-                          </button>
-                        </form>
-                      </div>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="text-xs text-gray-500 text-center mt-2">No pending tasks.</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5 flex flex-col flex-1 min-h-[200px]">
+                  <div className="flex items-center justify-between mb-4">
+                    <div className="flex items-center gap-2">
+                      <Flame className="w-5 h-5 text-orange-500" />
+                      <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wider">Installer Match</h3>
                     </div>
-                  </>
-                )}
+                  </div>
+                  
+                  {isLoadingLeaderboard ? (
+                    <div className="flex justify-center items-center flex-1">
+                      <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600"></div>
+                    </div>
+                  ) : installerMatchScores.length > 0 ? (
+                    <div className="overflow-y-auto pr-2 flex-1 space-y-3">
+                      {installerMatchScores.slice(0, 5).map((match, idx) => (
+                        <Link href={`/contractor-crm/contractor-v2?id=${match.installer.id}`} key={match.installer.id}>
+                          <div className="p-3 rounded-lg border border-gray-100 bg-gray-50 flex flex-col gap-2 hover:bg-gray-100 transition-colors cursor-pointer mb-3">
+                            <div className="flex justify-between items-start">
+                              <div className="flex items-center gap-2">
+                                <div className={`flex items-center justify-center w-5 h-5 rounded-full text-[10px] font-bold ${
+                                  idx === 0 ? 'bg-yellow-100 text-yellow-700' :
+                                  idx === 1 ? 'bg-gray-100 text-gray-600' :
+                                  idx === 2 ? 'bg-orange-100 text-orange-700' :
+                                  'bg-gray-200 text-gray-500'
+                                }`}>
+                                  {idx + 1}
+                                </div>
+                                <span className="text-xs font-bold text-gray-900 truncate max-w-[120px] hover:text-blue-600 transition-colors" title={match.installer.company_name || match.installer.contact_name}>
+                                  {match.installer.company_name || match.installer.contact_name}
+                                </span>
+                              </div>
+                              {(() => {
+                              let colorClass = "text-emerald-600 bg-emerald-50";
+                              if (match.score < 40) colorClass = "text-red-600 bg-red-50";
+                              else if (match.score < 60) colorClass = "text-amber-600 bg-amber-50";
+                              else if (match.score < 80) colorClass = "text-blue-600 bg-blue-50";
+                              
+                              return (
+                                <div className={`px-2 py-0.5 rounded text-[10px] font-bold ${colorClass}`}>
+                                  {match.score}%
+                                </div>
+                              );
+                            })()}
+                          </div>
+                          
+                          <div className="flex flex-col gap-1">
+                            <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden">
+                              <div 
+                                className={`h-full rounded-full ${
+                                  match.score >= 80 ? 'bg-green-500' :
+                                  match.score >= 60 ? 'bg-blue-500' :
+                                  match.score >= 40 ? 'bg-yellow-500' :
+                                  'bg-gray-400'
+                                }`}
+                                style={{ width: `${Math.min(100, Math.max(0, match.score))}%` }}
+                              ></div>
+                            </div>
+                          </div>
+                          </div>
+                        </Link>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-center py-6 text-gray-500 text-xs italic">
+                      No active installers found.
+                    </div>
+                  )}
+                </div>
               </div>
+            </div>
+
+            {/* TEAM NOTES (full width activity feed) */}
+            <div className={`${isBdLead ? 'p-0 overflow-hidden' : 'bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5'} flex flex-col flex-1 min-h-0`}>
+              {isBdLead ? (
+                <BdEmailSender lead={lead!} user={profile!} onSendSuccess={fetchLeadAndNotes} />
+              ) : (
+                <>
+                  <h3 className="text-sm font-semibold text-gray-900 mb-4 uppercase tracking-wider shrink-0">Team Notes</h3>
+                  <div className="flex-1 flex flex-col min-h-0 bg-gray-50/50 rounded-lg border border-gray-100 overflow-hidden">
+                    <div className="flex-1 p-4 overflow-y-auto flex flex-col gap-4" ref={notesEndRef}>
+                      {Array.isArray(notes) ? notes.map(note => {
+                        const isCall = note.content.startsWith('📞');
+                        const isSMS = note.content.startsWith('✉️');
+                        const isTask = note.content.startsWith('📅');
+                        const isActivity = isCall || isSMS || isTask || note.author_name === 'System';
+                        const hasMeaningfulSummary = !!note.ai_summary && !note.ai_summary.trim().toLowerCase().startsWith('no conversation');
+                        const recordingState = getCallRecordingState(note);
+                        let activityIcon = <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>;
+                        let activityBg = "bg-purple-100 text-purple-600";
+                        if (isCall) { activityIcon = <Phone className="w-3.5 h-3.5" />; activityBg = "bg-green-100 text-green-600"; }
+                        else if (isSMS) { activityIcon = <Mail className="w-3.5 h-3.5" />; activityBg = "bg-blue-100 text-blue-600"; }
+                        else if (isTask) { activityIcon = <Calendar className="w-3.5 h-3.5" />; activityBg = "bg-amber-100 text-amber-600"; }
+                        return (
+                          <React.Fragment key={note.id}>
+                            {isActivity ? (
+                              <div className={`flex gap-3 ${isSMS ? 'cursor-pointer' : ''}`} onClick={() => isSMS && setSelectedNote(note)}>
+                                <div className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${activityBg}`}>{activityIcon}</div>
+                                <div className="flex flex-col flex-1 min-w-0">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-sm font-medium text-gray-900">{note.content.split('\n')[0]}</span>
+                                    {isSMS && <Eye className="w-3.5 h-3.5 text-gray-400" />}
+                                  </div>
+                                  <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                                    <span className="text-[10px] text-gray-500">{formatNoteTimestamp(note.created_at)}</span>
+                                    {recordingState && (
+                                      recordingState.href ? (
+                                        <a href={recordingState.href} target="_blank" rel="noreferrer" className="text-[10px] font-medium text-blue-600 hover:text-blue-700">{recordingState.label}</a>
+                                      ) : (
+                                        <span className="text-[10px] text-gray-500">{recordingState.label}</span>
+                                      )
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="flex gap-3">
+                                <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${note.is_pinned ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-600'}`}>
+                                  {getInitials(note.author_name)}
+                                </div>
+                                <div className="flex flex-col flex-1">
+                                  <div className="flex items-center justify-between mb-1">
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-sm font-bold text-gray-900">{note.author_name}</span>
+                                      <span className="text-xs text-gray-400">{formatNoteTimestamp(note.created_at)}</span>
+                                    </div>
+                                    <button onClick={() => togglePinNote(note.id, !!note.is_pinned)} className={`p-1 rounded hover:bg-gray-100 ${note.is_pinned ? 'text-amber-500' : 'text-gray-400'}`}>
+                                      <Pin className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                  <div className={`text-sm p-3 rounded-xl rounded-tl-none shadow-sm ${note.is_pinned ? 'bg-amber-50 border border-amber-200 text-amber-900' : 'bg-white border border-gray-200 text-gray-700'}`}>
+                                    {note.content}
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+                            {hasMeaningfulSummary && <AiCallSummaryCard summary={note.ai_summary!} createdAt={note.created_at} />}
+                          </React.Fragment>
+                        );
+                      }) : null}
+                      
+                      {typingUsers.length > 0 && (
+                        <div className="flex gap-3 items-center">
+                          <div className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center flex-shrink-0">
+                              <div className="flex gap-1">
+                                <span className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce"></span>
+                                <span className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '0.2s' }}></span>
+                                <span className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '0.4s' }}></span>
+                              </div>
+                          </div>
+                          <span className="text-xs text-gray-500 italic">{typingUsers.join(', ')} {typingUsers.length === 1 ? 'is' : 'are'} typing...</span>
+                        </div>
+                      )}
+                    </div>
+                    <div className="p-3 bg-white border-t border-gray-200">
+                      <form onSubmit={submitNote} className="relative flex gap-2">
+                        <div className="relative flex-1">
+                          <textarea 
+                            value={newNote}
+                            onChange={onNoteInputChange}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault();
+                                submitNote(e as any);
+                              }
+                            }}
+                            className="w-full bg-gray-50 border border-gray-200 rounded-lg pl-3 pr-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:bg-white resize-none" 
+                            placeholder="Write a note..."
+                            rows={2}
+                          ></textarea>
+                        </div>
+                        <button type="submit" disabled={!newNote.trim()} className="self-end p-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 flex items-center justify-center">
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" /></svg>
+                        </button>
+                      </form>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
 
             {/* BOTTOM SECTION */}
@@ -4350,177 +4490,6 @@ function LeadDetailsV2Content() {
 
           </div>
 
-          {/* RIGHT SIDEBAR (320px) */}
-          <aside className="w-full md:w-[320px] flex-shrink-0 flex flex-col gap-4 h-auto md:h-full">
-            <div className="bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5 shrink-0">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wider">Tasks</h3>
-                <button onClick={() => setIsCalendarModalOpen(true)} className="text-blue-600 hover:text-blue-700 bg-blue-50 p-1 rounded-md transition-colors">
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <div className="flex flex-col gap-3">
-                {tasks && tasks.length > 0 ? (
-                  tasks.map(task => (
-                    <div key={task.id} className="flex items-start gap-2">
-                      {task.user_id === profile?.id ? (
-                        <input 
-                          type="checkbox" 
-                          className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 cursor-pointer" 
-                          onChange={() => handleCompleteTask(task.id)}
-                        />
-                      ) : (
-                        <div className="mt-0.5 w-3.5 h-3.5 rounded border border-gray-300 bg-gray-100 flex-shrink-0" title="Only the creator can complete this task"></div>
-                      )}
-                      <div className="flex flex-col">
-                        <span className="text-xs font-medium text-gray-900">{task.content}</span>
-                        <span className={`text-[10px] font-medium ${new Date(task.reminder_at) < new Date() ? 'text-red-500' : 'text-gray-500'}`}>
-                          Due {new Date(task.reminder_at).toLocaleDateString()}
-                        </span>
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <div className="text-xs text-gray-500 text-center mt-2">No pending tasks.</div>
-                )}
-              </div>
-            </div>
-
-            <div className="bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5 flex flex-col flex-1 min-h-[200px]">
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center gap-2">
-                  <Flame className="w-5 h-5 text-orange-500" />
-                  <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wider">Installer Match</h3>
-                </div>
-              </div>
-              
-              {isLoadingLeaderboard ? (
-                <div className="flex justify-center items-center flex-1">
-                  <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600"></div>
-                </div>
-              ) : installerMatchScores.length > 0 ? (
-                <div className="overflow-y-auto pr-2 flex-1 space-y-3">
-                  {installerMatchScores.slice(0, 5).map((match, idx) => (
-                    <Link href={`/contractor-crm/contractor-v2?id=${match.installer.id}`} key={match.installer.id}>
-                      <div className="p-3 rounded-lg border border-gray-100 bg-gray-50 flex flex-col gap-2 hover:bg-gray-100 transition-colors cursor-pointer mb-3">
-                        <div className="flex justify-between items-start">
-                          <div className="flex items-center gap-2">
-                            <div className={`flex items-center justify-center w-5 h-5 rounded-full text-[10px] font-bold ${
-                              idx === 0 ? 'bg-yellow-100 text-yellow-700' :
-                              idx === 1 ? 'bg-gray-100 text-gray-600' :
-                              idx === 2 ? 'bg-orange-100 text-orange-700' :
-                              'bg-gray-200 text-gray-500'
-                            }`}>
-                              {idx + 1}
-                            </div>
-                            <span className="text-xs font-bold text-gray-900 truncate max-w-[120px] hover:text-blue-600 transition-colors" title={match.installer.company_name || match.installer.contact_name}>
-                              {match.installer.company_name || match.installer.contact_name}
-                            </span>
-                          </div>
-                          {(() => {
-                          let colorClass = "text-emerald-600 bg-emerald-50";
-                          if (match.score < 40) colorClass = "text-red-600 bg-red-50";
-                          else if (match.score < 60) colorClass = "text-amber-600 bg-amber-50";
-                          else if (match.score < 80) colorClass = "text-blue-600 bg-blue-50";
-                          
-                          return (
-                            <div className={`px-2 py-0.5 rounded text-[10px] font-bold ${colorClass}`}>
-                              {match.score}%
-                            </div>
-                          );
-                        })()}
-                      </div>
-                      
-                      <div className="flex flex-col gap-1">
-                        <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden">
-                          <div 
-                            className={`h-full rounded-full ${
-                              match.score >= 80 ? 'bg-green-500' :
-                              match.score >= 60 ? 'bg-blue-500' :
-                              match.score >= 40 ? 'bg-yellow-500' :
-                              'bg-gray-400'
-                            }`}
-                            style={{ width: `${Math.min(100, Math.max(0, match.score))}%` }}
-                          ></div>
-                        </div>
-                      </div>
-                      </div>
-                    </Link>
-                  ))}
-                </div>
-              ) : (
-                <div className="text-center py-6 text-gray-500 text-xs italic">
-                  No active installers found.
-                </div>
-              )}
-            </div>
-
-            <div className="bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5 flex flex-col h-auto md:h-1/2">
-              <h3 className="text-sm font-semibold text-gray-900 mb-4 uppercase tracking-wider shrink-0">Activity Timeline</h3>
-              <div className="flex-1 flex flex-col gap-6 relative overflow-y-auto pr-2 max-h-[400px]">
-                <div className="absolute left-[11px] top-4 bottom-4 w-px bg-gray-200"></div>
-                
-                {notes.map(note => {
-                  const isCall = note.content.startsWith('📞');
-                  const isSMS = note.content.startsWith('✉️');
-                  const isTask = note.content.startsWith('📅');
-                  const isSystem = note.author_name === 'System';
-                  const recordingState = getCallRecordingState(note);
-                  
-                  let icon = <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>;
-                  let bgClass = "bg-purple-100 text-purple-600";
-                  
-                  if (isCall) {
-                    icon = <Phone className="w-3 h-3" />;
-                    bgClass = "bg-green-100 text-green-600";
-                  } else if (isSMS) {
-                    icon = <Mail className="w-3 h-3" />;
-                    bgClass = "bg-blue-100 text-blue-600";
-                  } else if (isTask) {
-                    icon = <Calendar className="w-3 h-3" />;
-                    bgClass = "bg-amber-100 text-amber-600";
-                  }
-                  
-                  return (
-                    <div 
-                      key={`timeline-${note.id}`} 
-                      className={`flex gap-4 relative group ${isSMS ? 'cursor-pointer' : ''}`}
-                      onClick={() => isSMS && setSelectedNote(note)}
-                    >
-                      <div className={`w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 z-10 ring-4 ring-white ${bgClass}`}>
-                        {icon}
-                      </div>
-                      <div className="flex flex-col pt-0.5 flex-1 min-w-0">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-gray-900 truncate">
-                            {isSystem ? note.content : (isCall || isSMS || isTask) ? note.content.split('\n')[0] : `${note.author_name} added a note`}
-                          </span>
-                          {isSMS && <Eye className="w-3 h-3 text-gray-400 opacity-0 group-hover:opacity-100 transition-opacity" />}
-                        </div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-[10px] text-gray-500">{formatNoteTimestamp(note.created_at)}</span>
-                          {recordingState && (
-                            recordingState.href ? (
-                              <a
-                                href={recordingState.href}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-[10px] font-medium text-blue-600 hover:text-blue-700"
-                              >
-                                {recordingState.label}
-                              </a>
-                            ) : (
-                              <span className="text-[10px] text-gray-500">{recordingState.label}</span>
-                            )
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </aside>
           </div>
         </div>
       </main>

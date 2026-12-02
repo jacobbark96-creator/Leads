@@ -9,9 +9,29 @@ export async function POST(req: Request) {
   try {
     const url = new URL(req.url);
     const entityId = url.searchParams.get('entityId');
-    const userName = url.searchParams.get('userName') || 'A User';
+    let userName = url.searchParams.get('userName') || '';
     const userId = url.searchParams.get('userId');
     const entityType = url.searchParams.get('entityType') || 'lead';
+
+    // The client sends the rep's profile name, but a stale cached profile can
+    // deliver the wrong value (e.g. an old "No Name"). Resolve the rep's name
+    // from the users table by userId so call notes always show the right person.
+    if (userId) {
+      try {
+        const supabaseAdmin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+        const { data: rep } = await supabaseAdmin
+          .from('users')
+          .select('name')
+          .eq('id', userId)
+          .maybeSingle();
+        const resolvedName = typeof rep?.name === 'string' ? rep.name.trim() : '';
+        if (resolvedName) userName = resolvedName;
+      } catch (lookupError) {
+        console.error('Rep name lookup error:', lookupError);
+      }
+    }
+
+    if (!userName) userName = 'A User';
 
     const bodyText = await req.text();
     const params = new URLSearchParams(bodyText);

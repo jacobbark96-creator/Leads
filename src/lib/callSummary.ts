@@ -9,13 +9,19 @@ import { GoogleGenAI, Type } from '@google/genai';
 
 const MODEL = process.env.GEMINI_SUMMARY_MODEL || 'gemini-3.5-flash-lite';
 
-const PROMPT = `You are an AI notetaker for a UK sales team.
-Listen to this phone call between a sales rep and a customer and write a short summary of the OUTCOME.
+const PROMPT = `You are an AI notetaker for a UK commercial solar sales team.
+You are given a recording of a phone call between a sales rep and a customer. Transcribe and summarise the call in detail.
+Write the summary as plain text with these exact labels, each on its own line followed by its content:
+Summary: 2-3 sentences on what the call was about and the overall outcome.
+What was discussed: 3-5 short lines covering the key points, numbers, and questions raised by both the rep and the customer.
+Customer response: Did the customer object, hesitate, or push back? State any objection clearly, in the customer's own words. If they were positive, say so.
+Notable quotes: One or two short direct quotes of the most important thing the customer said. If none are clear, write "None".
+Next step: What was actually agreed, or what happens next (e.g. send a quote, book a survey, follow up on a date, not interested).
 Rules:
-- 1 to 2 sentences, maximum ~40 words.
-- Cover: what the customer wanted, any objection raised, and the agreed next step.
-- Plain English. No markdown, no bullet points, no quotes, no timestamps, no "the agent said".
-- If the call is a voicemail or no meaningful conversation happened, reply exactly: "No conversation - voicemail or no answer."`;
+- Base everything strictly on the recording. Never invent details.
+- Plain English. No markdown symbols, no bullet characters, no timestamps.
+- Refer to people only as "the rep" and "the customer".
+- If the call is a voicemail, wrong number, or no meaningful conversation happened, reply exactly: "No conversation - voicemail or no answer."`;
 
 export interface CallSummaryResult {
   summary: string;
@@ -76,7 +82,7 @@ export async function summarizeCallRecording(recordingUrl: string): Promise<Call
           properties: {
             summary: {
               type: Type.STRING,
-              description: 'Short 1-2 sentence plain-English summary of the call outcome.',
+              description: 'Detailed plain-text summary of the call, using the labelled sections Summary, What was discussed, Customer response, Notable quotes, and Next step.',
             },
           },
           required: ['summary'],

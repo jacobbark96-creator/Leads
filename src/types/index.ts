@@ -235,6 +235,9 @@ export interface LeadNote {
   is_pinned: boolean;
   call_sid?: string | null;
   recording_url?: string | null;
+  ai_summary?: string | null;
+  ai_summary_status?: string | null;
+  ai_summary_at?: string | null;
   created_at: string;
 }
 

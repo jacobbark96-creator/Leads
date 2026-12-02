@@ -31,6 +31,7 @@ export async function POST(req: Request) {
       const idField = entityType === 'contractor' ? 'contractor_id' : 'lead_id';
       const normalizedRecordingUrl = recordingUrl.endsWith('.mp3') ? recordingUrl : `${recordingUrl}.mp3`;
       let updated = false;
+      let summariseNoteId: string | null = null;
 
       for (const callSid of candidateCallSids) {
         const { data: updatedRows, error } = await supabase
@@ -46,6 +47,7 @@ export async function POST(req: Request) {
 
         if (updatedRows && updatedRows.length > 0) {
           updated = true;
+          summariseNoteId = updatedRows[0].id;
           break;
         }
       }
@@ -75,8 +77,20 @@ export async function POST(req: Request) {
 
           if (fallbackUpdateError) {
             console.error('Recording Callback Fallback Update Error:', fallbackUpdateError);
+          } else {
+            summariseNoteId = fallbackNote.id;
           }
         }
+      }
+
+      // Kick off AI summarisation in the background (best effort, not awaited so
+      // the Twilio callback returns quickly). The cron is the reliable backstop.
+      if (summariseNoteId) {
+        const origin = process.env.NEXT_PUBLIC_APP_URL || 'https://openlead.co.uk';
+        const table = entityType === 'contractor' ? 'contractor' : 'lead';
+        fetch(`${origin}/api/cron/summarize-calls?noteId=${summariseNoteId}&table=${table}`, {
+          headers: { authorization: `Bearer ${process.env.CRON_SECRET || ''}` },
+        }).catch(() => {});
       }
 
       return new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><Response></Response>`, {
@@ -123,7 +137,7 @@ export async function POST(req: Request) {
       }]);
 
       // Disposition in lead_pack_memberships if it was a failed connection (Voicemail, Not viable, Busy, Failed)
-      // If it was Answered, the ElevenLabs webhook will handle the disposition later based on AI feedback
+      // Answered calls are left without a pack disposition (set manually by reps).
       if (entityType === 'lead' && ['Voicemail', 'Not viable', 'Busy', 'Failed', 'Canceled'].includes(statusText)) {
         const { data: membership } = await supabase
           .from('lead_pack_memberships')

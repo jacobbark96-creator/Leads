@@ -1,9 +1,9 @@
 "use client";
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
 import toast from 'react-hot-toast';
-import { Database, Plus, Edit, Upload, MoreVertical, Trash2, Users, LayoutDashboard, Target, RefreshCw, Bot } from 'lucide-react';
+import { Database, Plus, Edit, Upload, MoreVertical, Trash2, Users, LayoutDashboard, Target, RefreshCw } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 
 import { PackLeadsModal } from '@/components/PackLeadsModal';
@@ -34,7 +34,6 @@ export default function LeadPacksPage() {
   const [showEditModal, setShowEditModal] = useState<LeadPack | null>(null);
   const [showUploadModal, setShowUploadModal] = useState<string | null>(null); // Pack ID
   const [selectedPackForLeads, setSelectedPackForLeads] = useState<LeadPack | null>(null);
-  const [autodialingPack, setAutodialingPack] = useState<string | null>(null);
   const [isFixingNumbers, setIsFixingNumbers] = useState(false);
   const { profile } = useAuthStore();
   
@@ -204,101 +203,6 @@ export default function LeadPacksPage() {
     }
   };
 
-  const cancelAutodialRef = useRef(false);
-
-  const handleStopAutodial = () => {
-    cancelAutodialRef.current = true;
-    toast.error("Stopping autodialer after current call...", { id: 'autodial' });
-  };
-
-  const handleAIAutodial = async (packId: string, agentType: 'ai' | 'kairo') => {
-    if (!window.confirm(`This will sequentially dial all pending leads in this pack using the ${agentType === 'kairo' ? 'Kairo' : 'Standard AI'} agent. You can stop it at any time. Proceed?`)) return;
-    
-    setAutodialingPack(packId);
-    cancelAutodialRef.current = false;
-
-    try {
-      // 1. Get all pending leads in the pack
-      const { data: members, error: fetchError } = await supabase
-        .from('lead_pack_memberships')
-        .select('lead_id, leads(phone)')
-        .eq('lead_pack_id', packId)
-        .is('disposition', null);
-
-      if (fetchError) throw fetchError;
-      if (!members || members.length === 0) {
-        toast.error('No pending leads found in this pack.');
-        setAutodialingPack(null);
-        return;
-      }
-
-      console.log("Autodial members fetched:", members);
-
-      // 2. Loop through and trigger the AI endpoint sequentially
-      let successCount = 0;
-      for (let i = 0; i < members.length; i++) {
-        if (cancelAutodialRef.current) {
-          toast.error('Autodialing stopped manually.', { id: 'autodial' });
-          break;
-        }
-
-        const member = members[i];
-        // Handle Supabase returning either an object or an array for the join
-        const leadsData: any = member.leads;
-        const phone = leadsData?.phone || (Array.isArray(leadsData) ? leadsData[0]?.phone : null);
-
-        if (phone) {
-          toast.loading(`Dialing ${i + 1} of ${members.length}...`, { id: 'autodial' });
-          try {
-            const res = await fetch('/api/ultravox/initiate', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ leadId: member.lead_id, phone, agentType })
-            });
-
-            if (!res.ok) {
-              const errData = await res.json().catch(() => ({}));
-              throw new Error(errData.error || 'Failed to initiate call');
-            }
-            const { callSid } = await res.json();
-
-            // 3. Poll Twilio until the call completes or fails
-            let errorCount = 0;
-            while (true) {
-              if (cancelAutodialRef.current) break;
-              await new Promise(resolve => setTimeout(resolve, 3000)); // Poll every 3 seconds
-
-              try {
-                const statusRes = await fetch(`/api/twilio/call-status?callSid=${callSid}`);
-                if (!statusRes.ok) throw new Error('Status check failed');
-                const { status } = await statusRes.json();
-
-                if (['completed', 'busy', 'no-answer', 'canceled', 'failed'].includes(status)) {
-                  break;
-                }
-              } catch (err) {
-                errorCount++;
-                if (errorCount > 3) break; // Give up polling if API keeps failing
-              }
-            }
-            successCount++;
-          } catch (e: any) {
-            console.error('Failed to initiate call for lead:', member.lead_id, e);
-            toast.error(`Call failed for lead: ${e.message}`, { id: 'autodial' });
-          }
-        }
-      }
-
-      if (!cancelAutodialRef.current) {
-        toast.success(`Finished! Completed ${successCount} calls.`, { id: 'autodial' });
-      }
-    } catch (error: any) {
-      toast.error('Error initiating autodialer: ' + error.message, { id: 'autodial' });
-    } finally {
-      setAutodialingPack(null);
-    }
-  };
-
   const handleCompletelyDeletePack = async (id: string) => {
     if (!window.confirm('WARNING: Are you sure you want to completely DELETE this pack? This will permanently delete the pack AND ALL LEADS currently inside it from the database. This cannot be undone.')) return;
     
@@ -389,15 +293,6 @@ export default function LeadPacksPage() {
           <p className="text-sm text-gray-500 mt-1">Manage grouped lead datasets for outbound calling campaigns.</p>
         </div>
         <div className="flex items-center gap-3">
-          {autodialingPack && (
-            <button 
-              onClick={handleStopAutodial}
-              className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors shadow-sm"
-            >
-              <span className="w-2 h-2 bg-white rounded-full animate-pulse"></span>
-              Stop Autodialing
-            </button>
-          )}
           <button 
             onClick={() => setShowCreateModal(true)}
             className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors shadow-sm"
@@ -442,21 +337,6 @@ export default function LeadPacksPage() {
                   <button onClick={() => handleRegeneratePack(pack.id)} className="w-full text-left px-4 py-2 text-sm text-blue-600 hover:bg-blue-50 flex items-center gap-2">
                     <RefreshCw className="w-3.5 h-3.5" /> Regenerate Pack
                   </button>
-                  <button 
-                    onClick={() => handleAIAutodial(pack.id, 'kairo')} 
-                    disabled={autodialingPack === pack.id}
-                    className="w-full text-left px-4 py-2 text-sm text-indigo-600 hover:bg-indigo-50 flex items-center gap-2 disabled:opacity-50 font-semibold"
-                  >
-                    {autodialingPack === pack.id ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Bot className="w-3.5 h-3.5" />} Start Kairo Autodial
-                  </button>
-                  <button 
-                    onClick={() => handleAIAutodial(pack.id, 'ai')} 
-                    disabled={autodialingPack === pack.id}
-                    className="w-full text-left px-4 py-2 text-sm text-indigo-600 hover:bg-indigo-50 flex items-center gap-2 disabled:opacity-50 font-semibold"
-                  >
-                    {autodialingPack === pack.id ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Bot className="w-3.5 h-3.5" />} Start AI Autodial
-                  </button>
-                  <div className="h-px bg-gray-100 my-1"></div>
                   <button onClick={() => handleArchivePack(pack.id)} className="w-full text-left px-4 py-2 text-sm text-yellow-600 hover:bg-yellow-50 flex items-center gap-2">
                     <Trash2 className="w-3.5 h-3.5" /> Archive Pack
                   </button>

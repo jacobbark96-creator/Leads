@@ -7,6 +7,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
 import { Lead, StaffUser, LeadNote } from '@/types';
+import AiCallSummaryCard from '@/components/AiCallSummaryCard';
 import toast from 'react-hot-toast';
 import { useDialer } from '@/contexts/DialerContext';
 import { useLoadScript, Autocomplete } from '@react-google-maps/api';
@@ -4277,7 +4278,10 @@ function LeadDetailsV2Content() {
                     <h3 className="text-sm font-semibold text-gray-900 mb-4 uppercase tracking-wider shrink-0">Team Notes</h3>
                     <div className="flex-1 flex flex-col min-h-0 bg-gray-50/50 rounded-lg border border-gray-100 overflow-hidden">
                       <div className="flex-1 p-4 overflow-y-auto flex flex-col gap-4 max-h-[500px]" ref={notesEndRef}>
-                        {Array.isArray(notes) ? notes.filter(n => !n.content.startsWith('📞') && !n.content.startsWith('✉️') && !n.content.startsWith('📅') && n.author_name !== 'System').map(note => (
+                        {Array.isArray(notes) ? notes.filter(n => n.ai_summary || (!n.content.startsWith('📞') && !n.content.startsWith('✉️') && !n.content.startsWith('📅') && n.author_name !== 'System')).map(note => (
+                          note.ai_summary ? (
+                            <AiCallSummaryCard key={note.id} summary={note.ai_summary} createdAt={note.created_at} />
+                          ) : (
                           <div key={note.id} className="flex gap-3">
                             <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${note.is_pinned ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-600'}`}>
                               {getInitials(note.author_name)}
@@ -4297,6 +4301,7 @@ function LeadDetailsV2Content() {
                               </div>
                             </div>
                           </div>
+                          )
                         )) : null}
                         
                         {typingUsers.length > 0 && (

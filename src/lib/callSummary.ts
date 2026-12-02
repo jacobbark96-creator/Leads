@@ -1,0 +1,74 @@
+import { GoogleGenAI, Type } from '@google/genai';
+
+/**
+ * AI notetaker — turns a call recording into a short, plain-English outcome
+ * summary. Uses Gemini so transcription and summarisation happen in a single
+ * request (cheapest option). Never throws: returns null on any failure so the
+ * caller can mark the note as failed and move on.
+ */
+
+const MODEL = process.env.GEMINI_SUMMARY_MODEL || 'gemini-2.5-flash-lite';
+
+const PROMPT = `You are an AI notetaker for a UK sales team.
+Listen to this phone call between a sales rep and a customer and write a short summary of the OUTCOME.
+Rules:
+- 1 to 2 sentences, maximum ~40 words.
+- Cover: what the customer wanted, any objection raised, and the agreed next step.
+- Plain English. No markdown, no bullet points, no quotes, no timestamps, no "the agent said".
+- If the call is a voicemail or no meaningful conversation happened, reply exactly: "No conversation - voicemail or no answer."`;
+
+export interface CallSummaryResult {
+  summary: string;
+}
+
+export async function summarizeCallRecording(recordingUrl: string): Promise<CallSummaryResult | null> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    console.error('summarizeCallRecording: GEMINI_API_KEY is not set');
+    return null;
+  }
+
+  try {
+    const audioRes = await fetch(recordingUrl);
+    if (!audioRes.ok) {
+      console.warn('summarizeCallRecording: could not fetch recording', recordingUrl, audioRes.status);
+      return null;
+    }
+
+    const arrayBuffer = await audioRes.arrayBuffer();
+    const base64Audio = Buffer.from(arrayBuffer).toString('base64');
+    const mimeType = audioRes.headers.get('content-type')?.split(';')[0] || 'audio/mpeg';
+
+    const ai = new GoogleGenAI({ apiKey });
+
+    const response = await ai.models.generateContent({
+      model: MODEL,
+      contents: [
+        { text: PROMPT },
+        { inlineData: { data: base64Audio, mimeType } },
+      ],
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            summary: {
+              type: Type.STRING,
+              description: 'Short 1-2 sentence plain-English summary of the call outcome.',
+            },
+          },
+          required: ['summary'],
+        },
+      },
+    });
+
+    const parsed = JSON.parse(response.text || '{}');
+    const summary = typeof parsed?.summary === 'string' ? parsed.summary.trim() : '';
+    if (!summary) return null;
+
+    return { summary };
+  } catch (err) {
+    console.error('summarizeCallRecording failed:', err);
+    return null;
+  }
+}

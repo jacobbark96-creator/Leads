@@ -37,14 +37,21 @@ async function summariseNote(
     return 'failed';
   }
 
-  await supabase
-    .from(table)
-    .update({
-      ai_summary: result.summary,
-      ai_summary_status: 'done',
-      ai_summary_at: new Date().toISOString(),
-    })
-    .eq('id', note.id);
+  const summaryUpdate: Record<string, unknown> = {
+    ai_summary: result.summary,
+    ai_summary_status: 'done',
+    ai_summary_at: new Date().toISOString(),
+  };
+
+  // A fresh summary is new text for the Granularity extractor, so clear any
+  // previous insights marker and let it be re-analysed. Only lead_notes carry
+  // the insights columns (contractor_notes do not).
+  if (table === 'lead_notes') {
+    summaryUpdate.insights_status = null;
+    summaryUpdate.insights_at = null;
+  }
+
+  await supabase.from(table).update(summaryUpdate).eq('id', note.id);
 
   return 'done';
 }
@@ -86,6 +93,24 @@ export async function GET(req: Request) {
       }
 
       const outcome = await summariseNote(supabase, table, note as CandidateNote);
+
+      // Immediately extract Granularity insights from a freshly written summary
+      // (lead notes only — contractor notes are not analysed). Best effort.
+      if (outcome === 'done' && table === 'lead_notes') {
+        const requestOrigin = new URL(req.url).origin;
+        const origin =
+          requestOrigin && !requestOrigin.includes('localhost')
+            ? requestOrigin
+            : process.env.NEXT_PUBLIC_APP_URL || 'https://openlead.co.uk';
+        try {
+          await fetch(`${origin}/api/cron/extract-insights?noteId=${noteId}`, {
+            headers: { authorization: `Bearer ${process.env.CRON_SECRET || ''}` },
+          });
+        } catch {
+          // Best effort — the batch extractor will pick this note up later.
+        }
+      }
+
       return NextResponse.json({
         success: true,
         processed: outcome === 'done' ? 1 : 0,

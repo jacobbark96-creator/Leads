@@ -454,6 +454,7 @@ function LeadDetailsV2Content() {
 
   const [lead, setLead] = useState<Lead | null>(null);
   const [leadPurchase, setLeadPurchase] = useState<any>(null);
+  const [leadOwner, setLeadOwner] = useState<{ company_name: string | null; contact_name: string | null } | null>(null);
   const [isBdLead, setIsBdLead] = useState(false);
   const [isStatusModalOpen, setIsStatusModalOpen] = useState(false);
   const [pendingStatus, setPendingStatus] = useState<string | null>(null);
@@ -1153,6 +1154,19 @@ function LeadDetailsV2Content() {
         setLeadPurchase(purchaseData);
       } else {
         setLeadPurchase(null);
+      }
+
+      // Resolve the installer that purchased the lead (Lead Owner)
+      const ownerClientId = purchaseData?.client_id || leadData.client_id;
+      if (ownerClientId) {
+        const { data: ownerData } = await supabase
+          .from('clients')
+          .select('company_name, contact_name')
+          .eq('id', ownerClientId)
+          .maybeSingle();
+        setLeadOwner(ownerData || null);
+      } else {
+        setLeadOwner(null);
       }
 
       // Check if this is a Business Development lead by status
@@ -3573,6 +3587,18 @@ function LeadDetailsV2Content() {
                       </div>
                     ) : (
                       <>
+                        <div className="flex flex-col gap-1.5">
+                          <span className="text-gray-500 text-[10px] font-bold uppercase tracking-wider">Lead Owner</span>
+                          <div className="flex items-center gap-2">
+                            <div className="w-5 h-5 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-[10px] font-bold">
+                              {getInitials(leadOwner?.company_name || leadOwner?.contact_name || '?')}
+                            </div>
+                            <span className="text-gray-900 text-sm font-medium">
+                              {leadOwner?.company_name || leadOwner?.contact_name || 'Unknown installer'}
+                            </span>
+                          </div>
+                        </div>
+
                         <div className="flex flex-col gap-1.5">
                           <span className="text-gray-500 text-[10px] font-bold uppercase tracking-wider">Current Client Status</span>
                           <div className="flex flex-wrap gap-2">

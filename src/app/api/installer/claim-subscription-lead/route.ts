@@ -90,7 +90,7 @@ export async function POST(req: Request) {
         client_id: clientId,
         purchase_type: 'exclusive',
         price_paid: 0,
-        status: 'completed', // No payment needed
+        status: 'new', // No payment needed
         credit_used: 0
       }]);
 

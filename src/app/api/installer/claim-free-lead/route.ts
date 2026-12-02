@@ -76,7 +76,23 @@ export async function POST(req: Request) {
       console.error('Error updating lead status:', updateError);
       return NextResponse.json({ error: 'Failed to claim lead' }, { status: 500 });
     }
-    
+
+    // 4. Record the purchase so it shows in the installer's My Leads
+    const { error: purchaseError } = await supabaseAdmin
+      .from('lead_purchases')
+      .insert([{
+        lead_id: leadId,
+        client_id: clientId,
+        purchase_type: 'exclusive',
+        price_paid: 0,
+        status: 'new',
+        credit_used: 0
+      }]);
+
+    if (purchaseError) {
+      console.error('Failed to insert lead_purchase:', purchaseError);
+    }
+
     return NextResponse.json({ success: true, message: 'Lead claimed successfully' });
   } catch (error: any) {
     console.error('Claim free lead error:', error);

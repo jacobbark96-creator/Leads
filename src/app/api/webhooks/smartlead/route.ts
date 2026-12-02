@@ -68,8 +68,9 @@ export async function POST(req: Request) {
     const email = firstString(
       leadPayload.email,
       leadPayload.to_email,
+      body.to_email,
       body.email,
-      body.to_email
+      body.lead_email
     ).toLowerCase();
 
     if (!email || !email.includes('@')) {
@@ -81,7 +82,8 @@ export async function POST(req: Request) {
     const company = firstString(
       leadPayload.company_name,
       leadPayload.company,
-      leadPayload.organization
+      leadPayload.organization,
+      body.company_name
     );
 
     // Already in the CRM?
@@ -100,7 +102,9 @@ export async function POST(req: Request) {
 
     if (!lead && (isLeadCreationEvent || eventType === 'EMAIL_REPLY')) {
       const displayName =
-        [firstName, lastName].filter(Boolean).join(' ').trim() || titleCaseLocalPart(email);
+        [firstName, lastName].filter(Boolean).join(' ').trim() ||
+        firstString(body.to_name) ||
+        titleCaseLocalPart(email);
 
       const { data: created, error: createError } = await supabaseAdmin
         .from('leads')
@@ -151,8 +155,18 @@ export async function POST(req: Request) {
 
     if (eventType === 'EMAIL_REPLY') {
       const reply = body.reply || body.reply_message || {};
-      const replySubject = firstString(reply.subject, body.reply_subject, body.subject);
-      const replyBody = firstString(reply.body, reply.text, body.reply_body);
+      const replySubject = firstString(
+        reply.subject,
+        body.subject,
+        body.reply_subject,
+        body.custom_subject
+      );
+      const replyBody = firstString(
+        reply.body,
+        reply.text,
+        body.reply_body,
+        body.preview_text
+      );
       content =
         `📧 **Smartlead reply**${replySubject ? `: ${replySubject}` : ''}\n\n` +
         (replyBody || '(no body)').slice(0, 3000);

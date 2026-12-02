@@ -29,7 +29,18 @@ export async function summarizeCallRecording(recordingUrl: string): Promise<Call
   }
 
   try {
-    const audioRes = await fetch(recordingUrl);
+    // Twilio recording media lives behind HTTP Basic auth (account SID + token).
+    // Without this the fetch 401s and the note is marked failed.
+    const headers: Record<string, string> = {};
+    if (recordingUrl.includes('api.twilio.com')) {
+      const sid = process.env.TWILIO_ACCOUNT_SID;
+      const token = process.env.TWILIO_AUTH_TOKEN;
+      if (sid && token) {
+        headers.Authorization = 'Basic ' + btoa(`${sid}:${token}`);
+      }
+    }
+
+    const audioRes = await fetch(recordingUrl, { headers });
     if (!audioRes.ok) {
       console.warn('summarizeCallRecording: could not fetch recording', recordingUrl, audioRes.status);
       return null;

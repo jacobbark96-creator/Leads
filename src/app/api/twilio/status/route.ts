@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { getRequestContext } from '@cloudflare/next-on-pages';
 
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
@@ -109,14 +110,24 @@ export async function POST(req: Request) {
         }
       }
 
-      // Kick off AI summarisation in the background (best effort, not awaited so
-      // the Twilio callback returns quickly). The cron is the reliable backstop.
+      // Kick off AI summarisation in the background (best effort). On Cloudflare a
+      // floating promise is cancelled as soon as the response is returned, so the
+      // request has to be registered with waitUntil to actually run.
       if (summariseNoteId) {
-        const origin = process.env.NEXT_PUBLIC_APP_URL || 'https://openlead.co.uk';
+        const requestOrigin = new URL(req.url).origin;
+        const origin = requestOrigin && !requestOrigin.includes('localhost')
+          ? requestOrigin
+          : (process.env.NEXT_PUBLIC_APP_URL || 'https://openlead.co.uk');
         const table = entityType === 'contractor' ? 'contractor' : 'lead';
-        fetch(`${origin}/api/cron/summarize-calls?noteId=${summariseNoteId}&table=${table}`, {
+        const summaryRequest = fetch(`${origin}/api/cron/summarize-calls?noteId=${summariseNoteId}&table=${table}`, {
           headers: { authorization: `Bearer ${process.env.CRON_SECRET || ''}` },
         }).catch(() => {});
+
+        try {
+          getRequestContext().ctx.waitUntil(summaryRequest);
+        } catch {
+          // Not running on Cloudflare (e.g. local dev) — the fetch has started anyway.
+        }
       }
 
       return new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><Response></Response>`, {

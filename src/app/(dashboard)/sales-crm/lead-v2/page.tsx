@@ -2657,7 +2657,7 @@ function LeadDetailsV2Content() {
     }
     
     if (profile?.twilio_number) {
-      makeCall(phoneNumber, lead?.id || '', lead?.name || lead?.company || 'Unknown');
+      makeCall(phoneNumber, lead?.id || '', profile.name);
     } else {
       window.location.href = `tel:${phoneNumber}`;
     }

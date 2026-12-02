@@ -3,7 +3,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { startOfMonth, endOfMonth, subMonths, format } from 'date-fns';
-import { Loader2, X, MessagesSquare, AlertTriangle, TrendingDown, Layers } from 'lucide-react';
+import { Loader2, X, Search, MessagesSquare, AlertTriangle, TrendingDown, Layers } from 'lucide-react';
+import { formatRole } from '@/lib/utils';
 import Link from 'next/link';
 import { hierarchy, pack } from 'd3-hierarchy';
 
@@ -75,11 +76,17 @@ export function GranularityTab() {
   const [userMap, setUserMap] = useState<Record<string, string>>({});
   const [totals, setTotals] = useState({ mentions: 0, objections: 0 });
   const [selectedTopic, setSelectedTopic] = useState<string | null>(null);
+  const [leadNames, setLeadNames] = useState<Record<string, string>>({});
+  const [userQuery, setUserQuery] = useState('');
+  const [selectedUser, setSelectedUser] = useState<string | null>(null);
+  const [userList, setUserList] = useState<{ id: string; name: string; role: string | null }[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [initialLoaded, setInitialLoaded] = useState(false);
 
   useEffect(() => {
     fetchData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timeframe, segment]);
+  }, [timeframe, segment, selectedUser]);
 
   const fetchData = async () => {
     setLoading(true);
@@ -93,6 +100,7 @@ export function GranularityTab() {
       if (start) q = q.gte('note_created_at', start.toISOString());
       if (end) q = q.lte('note_created_at', end.toISOString());
       if (segment !== 'all') q = q.eq('lead_type', segment);
+      if (selectedUser) q = q.eq('rep_user_id', selectedUser);
 
       const { data: rows, error } = await q.limit(10000);
       if (error) throw error;
@@ -132,12 +140,17 @@ export function GranularityTab() {
 
       const aggregated = Array.from(map.values()).sort((a, b) => b.count - a.count);
 
-      // --- Rep names ---
-      const { data: users } = await supabase.from('users').select('id, name');
+      // --- Staff names + roles (for rep attribution and the user filter) ---
+      const { data: users } = await supabase.from('users').select('id, name, role');
       const names: Record<string, string> = {};
+      const list: { id: string; name: string; role: string | null }[] = [];
       (users || []).forEach((u: any) => {
         names[u.id] = u.name || 'Unknown';
+        if (u.role && u.role !== 'client') {
+          list.push({ id: u.id, name: u.name || 'Unknown', role: u.role });
+        }
       });
+      setUserList(list.sort((a, b) => a.name.localeCompare(b.name)));
 
       // --- Receptive but never converted ---
       let nq = supabase
@@ -147,6 +160,7 @@ export function GranularityTab() {
         .not('lead_id', 'is', null);
       if (start) nq = nq.gte('created_at', start.toISOString());
       if (end) nq = nq.lte('created_at', end.toISOString());
+      if (selectedUser) nq = nq.eq('user_id', selectedUser);
 
       const { data: recNotes } = await nq.limit(5000);
       const leadIds = Array.from(new Set((recNotes || []).map((n: any) => n.lead_id).filter(Boolean)));
@@ -201,6 +215,7 @@ export function GranularityTab() {
       console.error('Granularity fetch failed:', e);
     } finally {
       setLoading(false);
+      setInitialLoaded(true);
     }
   };
 
@@ -217,6 +232,30 @@ export function GranularityTab() {
     [topics, selectedTopic]
   );
 
+  // Resolve lead names for the open topic so the drill-down lists names, not IDs.
+  useEffect(() => {
+    if (!selectedAgg || selectedAgg.leads.size === 0) return;
+    let cancelled = false;
+    (async () => {
+      const ids = Array.from(selectedAgg.leads);
+      const resolved: Record<string, string> = {};
+      for (let i = 0; i < ids.length; i += 200) {
+        const { data } = await supabase
+          .from('leads')
+          .select('id, name, company')
+          .in('id', ids.slice(i, i + 200));
+        (data || []).forEach((l: any) => {
+          const label = (l.name || l.company || '').trim();
+          if (label) resolved[l.id] = label;
+        });
+      }
+      if (!cancelled) setLeadNames((prev) => ({ ...prev, ...resolved }));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAgg]);
+
   const selectedReps = useMemo(() => {
     if (!selectedAgg) return [];
     const entries = Object.entries(selectedAgg.reps).map(([id, count]) => ({
@@ -226,6 +265,24 @@ export function GranularityTab() {
     }));
     return entries.sort((a, b) => b.count - a.count);
   }, [selectedAgg, userMap]);
+
+  const filteredUsers = useMemo(() => {
+    const q = userQuery.trim().toLowerCase();
+    if (!q) return userList.slice(0, 8);
+    return userList.filter((u) => u.name.toLowerCase().includes(q)).slice(0, 8);
+  }, [userQuery, userList]);
+
+  const pickUser = (u: { id: string; name: string; role: string | null }) => {
+    setSelectedUser(u.id);
+    setUserQuery(u.name);
+    setShowSuggestions(false);
+  };
+
+  const clearUser = () => {
+    setSelectedUser(null);
+    setUserQuery('');
+    setShowSuggestions(false);
+  };
 
   const timeframeLabel =
     timeframe === 'this_month'
@@ -238,7 +295,7 @@ export function GranularityTab() {
       ? 'This Year'
       : 'All Time';
 
-  if (loading) {
+  if (loading && !initialLoaded) {
     return (
       <div className="flex items-center justify-center h-64">
         <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
@@ -251,6 +308,52 @@ export function GranularityTab() {
       <div className="flex flex-wrap justify-between items-center gap-3">
         <h2 className="text-lg font-bold text-gray-900">Conversation Granularity</h2>
         <div className="flex items-center gap-2">
+          <div className="relative">
+            <Search className="w-4 h-4 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={userQuery}
+              onChange={(e) => {
+                setUserQuery(e.target.value);
+                setSelectedUser(null);
+                setShowSuggestions(true);
+              }}
+              onFocus={() => setShowSuggestions(true)}
+              onBlur={() => setTimeout(() => setShowSuggestions(false), 120)}
+              placeholder="Filter by user..."
+              className="w-56 border border-gray-300 rounded-lg pl-8 pr-8 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            />
+            {userQuery && (
+              <button
+                onClick={clearUser}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                aria-label="Clear user filter"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+            {showSuggestions && filteredUsers.length > 0 && (
+              <div className="absolute z-50 mt-1 w-64 bg-white border border-gray-200 rounded-lg shadow-lg max-h-72 overflow-y-auto">
+                {filteredUsers.map((u) => (
+                  <button
+                    key={u.id}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      pickUser(u);
+                    }}
+                    className={`w-full text-left px-3 py-2 text-sm hover:bg-blue-50 flex items-center justify-between gap-2 ${
+                      selectedUser === u.id ? 'bg-blue-50' : ''
+                    }`}
+                  >
+                    <span className="font-medium text-gray-800 truncate">{u.name}</span>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 shrink-0">
+                      {formatRole(u.role)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <div className="flex rounded-lg border border-gray-300 overflow-hidden">
             {(['all', 'residential', 'commercial'] as Segment[]).map((s) => (
               <button
@@ -505,9 +608,9 @@ export function GranularityTab() {
                       <Link
                         key={leadId}
                         href={`/sales-crm/lead-v2?id=${leadId}`}
-                        className="inline-flex items-center px-2.5 py-1 bg-blue-50 text-blue-600 text-xs font-mono rounded-md hover:bg-blue-100 transition-colors"
+                        className="inline-flex items-center px-2.5 py-1 bg-blue-50 text-blue-600 text-xs font-medium rounded-md hover:bg-blue-100 transition-colors"
                       >
-                        #{leadId.slice(0, 8)}
+                        {leadNames[leadId] || `Lead #${leadId.slice(0, 8)}`}
                       </Link>
                     ))}
                 </div>

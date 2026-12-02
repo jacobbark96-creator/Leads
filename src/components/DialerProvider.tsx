@@ -21,6 +21,7 @@ export const DialerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [currentNumber, setCurrentNumber] = useState('');
   
   const callDurationRef = useRef<NodeJS.Timeout | null>(null);
+  const durationRef = useRef(0);
   const [duration, setDuration] = useState(0);
 
   const [isDialpadOpen, setIsDialpadOpen] = useState(false);
@@ -210,6 +211,7 @@ export const DialerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   useEffect(() => {
     if (!activeCall) {
       if (callDurationRef.current) clearInterval(callDurationRef.current);
+      durationRef.current = 0;
       setDuration(0);
     }
   }, [activeCall]);
@@ -381,7 +383,8 @@ export const DialerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
           call.on('accept', () => {
             setCallStatus('Connected');
-            callDurationRef.current = setInterval(() => setDuration(d => d + 1), 1000);
+            durationRef.current = 0;
+            callDurationRef.current = setInterval(() => { durationRef.current += 1; setDuration(d => d + 1); }, 1000);
           });
 
           call.on('disconnect', () => {
@@ -589,7 +592,8 @@ export const DialerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 setCallStatus('Connected');
                 setActiveCall(call);
                 if (callDurationRef.current) clearInterval(callDurationRef.current);
-                callDurationRef.current = setInterval(() => setDuration(d => d + 1), 1000);
+                durationRef.current = 0;
+                callDurationRef.current = setInterval(() => { durationRef.current += 1; setDuration(d => d + 1); }, 1000);
               } else if (notification.call.state === 'destroy') {
                 setCallStatus('Disconnected');
                 cleanupCall(entityId, entityType, userName);
@@ -607,7 +611,7 @@ export const DialerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               if (error) console.error('Error clearing dial status:', error);
             });
           }
-          if (eId && duration === 0) {
+          if (eId && durationRef.current === 0) {
           fetch(`/api/twilio/status?entityId=${encodeURIComponent(eId)}&userName=${encodeURIComponent(uName || profile.name || '')}&userId=${profile.id}&entityType=${encodeURIComponent(eType)}`, {
             method: 'POST',
             body: new URLSearchParams({ CallStatus: 'no-answer', CallDuration: '0' })
@@ -653,7 +657,8 @@ export const DialerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       call.on('accept', () => {
         setCallStatus('Connected');
         setActiveCall(call);
-        callDurationRef.current = setInterval(() => setDuration(d => d + 1), 1000);
+        durationRef.current = 0;
+        callDurationRef.current = setInterval(() => { durationRef.current += 1; setDuration(d => d + 1); }, 1000);
       });
 
       call.on('disconnect', () => {
@@ -666,11 +671,17 @@ export const DialerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
         }
 
-        // Log manual disconnects if duration is 0 (failed to connect)
-        if (entityId && duration === 0) {
+        // Log manual disconnects only when the call never connected at the client.
+        // durationRef holds the live elapsed time; the previous `duration` state was
+        // captured in a stale closure (always 0), so answered calls were mislabelled
+        // as "Voicemail (0 seconds)" and never carried a CallSid.
+        if (entityId && durationRef.current === 0) {
+          const callSid = call.parameters?.CallSid || '';
+          const statusBody = new URLSearchParams({ CallStatus: 'no-answer', CallDuration: '0' });
+          if (callSid) statusBody.set('CallSid', callSid);
           fetch(`/api/twilio/status?entityId=${encodeURIComponent(entityId)}&userName=${encodeURIComponent(userName || profile.name || '')}&userId=${profile.id}&entityType=${encodeURIComponent(entityType)}`, {
             method: 'POST',
-            body: new URLSearchParams({ CallStatus: 'no-answer', CallDuration: '0' })
+            body: statusBody
           }).catch(console.error);
         }
         

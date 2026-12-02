@@ -21,6 +21,17 @@ export interface CallSummaryResult {
   summary: string;
 }
 
+// Base64-encode bytes without relying on Node's Buffer, which is not guaranteed
+// in the edge/Workers runtime.
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 export async function summarizeCallRecording(recordingUrl: string): Promise<CallSummaryResult | null> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -47,7 +58,7 @@ export async function summarizeCallRecording(recordingUrl: string): Promise<Call
     }
 
     const arrayBuffer = await audioRes.arrayBuffer();
-    const base64Audio = Buffer.from(arrayBuffer).toString('base64');
+    const base64Audio = bytesToBase64(new Uint8Array(arrayBuffer));
     const mimeType = audioRes.headers.get('content-type')?.split(';')[0] || 'audio/mpeg';
 
     const ai = new GoogleGenAI({ apiKey });

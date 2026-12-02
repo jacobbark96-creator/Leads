@@ -1,5 +1,11 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
+import {
+  addLeadToCampaignPack,
+  findOrCreateCampaignPack,
+  CAMPAIGN_PACK_NAME,
+  CAMPAIGN_SOURCE,
+} from '@/lib/campaignPack';
 
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
@@ -19,9 +25,6 @@ export const dynamic = 'force-dynamic';
 const CAMPAIGN_INBOUND_EMAIL = (
   process.env.SMARTLEAD_INBOUND_EMAIL || 'smartlead@openlead.co.uk'
 ).toLowerCase();
-const CAMPAIGN_PACK_NAME = process.env.SMARTLEAD_PACK_NAME || 'Smartlead';
-const CAMPAIGN_SOURCE = 'smartlead';
-
 // Subjects / senders that signal an automated reply rather than a real prospect.
 const AUTO_REPLY_PATTERNS = [
   'out of office', 'out-of-office', 'automatic reply', 'auto-reply', 'autoreply',
@@ -52,54 +55,6 @@ function looksAutomated(from: string, subject: string): boolean {
   const haystack = `${from} ${subject}`.toLowerCase();
   if (/(mailer-daemon|postmaster|no-?reply|do-?not-?reply)@/.test(haystack)) return true;
   return AUTO_REPLY_PATTERNS.some(p => haystack.includes(p));
-}
-
-async function findOrCreateCampaignPack(): Promise<{ id: string; division_id: string | null } | null> {
-  const { data: existing } = await supabaseAdmin
-    .from('lead_packs')
-    .select('id, division_id')
-    .ilike('name', CAMPAIGN_PACK_NAME)
-    .limit(1);
-
-  if (existing && existing.length > 0) return existing[0];
-
-  const { data: created, error } = await supabaseAdmin
-    .from('lead_packs')
-    .insert({
-      name: CAMPAIGN_PACK_NAME,
-      description: 'Leads captured automatically from Smartlead email campaigns',
-      color: '#3B82F6',
-      icon: 'Layers',
-    })
-    .select('id, division_id')
-    .single();
-
-  if (error) {
-    console.error('Failed to create campaign pack:', error);
-    return null;
-  }
-  return created;
-}
-
-async function refreshPackStats(packId: string): Promise<void> {
-  const { count: total } = await supabaseAdmin
-    .from('lead_pack_memberships')
-    .select('*', { count: 'exact', head: true })
-    .eq('lead_pack_id', packId);
-
-  const { count: called } = await supabaseAdmin
-    .from('lead_pack_memberships')
-    .select('*', { count: 'exact', head: true })
-    .eq('lead_pack_id', packId)
-    .eq('status', 'called');
-
-  const t = total ?? 0;
-  const c = called ?? 0;
-
-  await supabaseAdmin
-    .from('lead_packs')
-    .update({ total_leads: t, leads_called: c, leads_remaining: Math.max(0, t - c) })
-    .eq('id', packId);
 }
 
 async function handleCampaignEmail(ctx: {
@@ -181,13 +136,7 @@ async function handleCampaignEmail(ctx: {
   }
 
   // 4. Add the lead to the campaign pack (idempotent — never duplicates a membership).
-  const { error: membershipError } = await supabaseAdmin
-    .from('lead_pack_memberships')
-    .upsert(
-      { lead_pack_id: pack.id, lead_id: lead!.id, status: 'uncalled' },
-      { onConflict: 'lead_pack_id,lead_id', ignoreDuplicates: true }
-    );
-  if (membershipError) console.error('Failed to add lead to campaign pack:', membershipError);
+  await addLeadToCampaignPack(lead!.id, pack);
 
   // 5. Log the campaign email on the lead's timeline.
   let content = `📧 **Email:** ${subject || 'No Subject'}\n**From:** ${from}\n**To:** ${to}\n\n`;
@@ -203,9 +152,6 @@ async function handleCampaignEmail(ctx: {
     internal_only: false,
   });
   if (noteError) console.error('Failed to insert campaign note:', noteError);
-
-  // 6. Keep the pack counters accurate.
-  await refreshPackStats(pack.id);
 
   return NextResponse.json({
     success: true,

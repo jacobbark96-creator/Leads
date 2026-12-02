@@ -83,6 +83,32 @@ export async function POST(req: Request) {
         }
       }
 
+      // The <Dial> action callback delivers the call outcome AND the recording in
+      // a single request. If no note exists yet for this call we must create one
+      // here, otherwise the answered call is never logged and its recording is
+      // never summarised. Twilio only records from the point of answer
+      // (record-from-answer), so a recording always means the call was answered.
+      if (!summariseNoteId) {
+        const { data: createdNote, error: createError } = await supabase
+          .from(tableName)
+          .insert([{
+            [idField]: entityId,
+            content: `📞 Call by ${userName}: Answered (${duration} seconds)`,
+            author_name: 'System',
+            user_id: userId,
+            call_sid: preferredCallSid || candidateCallSids[0] || null,
+            recording_url: normalizedRecordingUrl
+          }])
+          .select('id')
+          .maybeSingle();
+
+        if (createError) {
+          console.error('Recording Callback Note Insert Error:', createError);
+        } else if (createdNote?.id) {
+          summariseNoteId = createdNote.id;
+        }
+      }
+
       // Kick off AI summarisation in the background (best effort, not awaited so
       // the Twilio callback returns quickly). The cron is the reliable backstop.
       if (summariseNoteId) {
@@ -128,13 +154,28 @@ export async function POST(req: Request) {
       const idField = entityType === 'contractor' ? 'contractor_id' : 'lead_id';
       const callSid = preferredCallSid || null;
 
-      await supabase.from(tableName).insert([{
-        [idField]: entityId,
-        content: noteContent,
-        author_name: 'System',
-        user_id: userId,
-        call_sid: callSid
-      }]);
+      // Twilio can deliver both the <Dial> action callback and the parent-leg
+      // status callback for the same call; only log the first one.
+      let alreadyLogged = false;
+      if (callSid) {
+        const { data: existingNote } = await supabase
+          .from(tableName)
+          .select('id')
+          .eq('call_sid', callSid)
+          .limit(1)
+          .maybeSingle();
+        alreadyLogged = Boolean(existingNote?.id);
+      }
+
+      if (!alreadyLogged) {
+        await supabase.from(tableName).insert([{
+          [idField]: entityId,
+          content: noteContent,
+          author_name: 'System',
+          user_id: userId,
+          call_sid: callSid
+        }]);
+      }
 
       // Disposition in lead_pack_memberships if it was a failed connection (Voicemail, Not viable, Busy, Failed)
       // Answered calls are left without a pack disposition (set manually by reps).

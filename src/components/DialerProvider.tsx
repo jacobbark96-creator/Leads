@@ -671,19 +671,10 @@ export const DialerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
         }
 
-        // Log manual disconnects only when the call never connected at the client.
-        // durationRef holds the live elapsed time; the previous `duration` state was
-        // captured in a stale closure (always 0), so answered calls were mislabelled
-        // as "Voicemail (0 seconds)" and never carried a CallSid.
-        if (entityId && durationRef.current === 0) {
-          const callSid = call.parameters?.CallSid || '';
-          const statusBody = new URLSearchParams({ CallStatus: 'no-answer', CallDuration: '0' });
-          if (callSid) statusBody.set('CallSid', callSid);
-          fetch(`/api/twilio/status?entityId=${encodeURIComponent(entityId)}&userName=${encodeURIComponent(userName || profile.name || '')}&userId=${profile.id}&entityType=${encodeURIComponent(entityType)}`, {
-            method: 'POST',
-            body: statusBody
-          }).catch(console.error);
-        }
+        // Call logging is handled server-side from Twilio's <Dial> action callback,
+        // which carries the real outcome, duration and recording. The client-side
+        // "no-answer" fallback that used to live here produced misleading
+        // "Voicemail (0 seconds)" notes even for calls that were answered.
         
         setTimeout(() => {
           setActiveCall(null);

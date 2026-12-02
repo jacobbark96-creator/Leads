@@ -47,6 +47,46 @@ const CATEGORY_COLORS: Record<string, string> = {
 
 const COMPLETED_STATUSES = ['qualified', 'sold', 'won'];
 
+// Fold near-identical topic labels into one bucket so bubbles reflect true
+// frequency. "Not interested" and "No interest" normalise to the same key, as
+// do "Rented premises" and "Rent the premises".
+const STOPWORDS = new Set([
+  'the', 'a', 'an', 'of', 'to', 'for', 'and', 'or', 'in', 'on', 'at', 'is', 'are',
+  'was', 'were', 'be', 'been', 'with', 'our', 'their', 'they', 'it', 'its', 'this',
+  'that', 'about', 'as', 'by', 'from', 'but', 'if', 'so', 'we', 'he', 'she', 'has',
+  'have', 'had', 'do', 'does', 'did', 'his', 'her', 'them', 'my', 'me',
+]);
+
+// Negation is meaningful but worded many ways.
+const TOKEN_ALIASES: Record<string, string> = {
+  no: 'neg', not: 'neg', none: 'neg', never: 'neg', non: 'neg', without: 'neg',
+  cant: 'neg', cannot: 'neg', isnt: 'neg', arent: 'neg', dont: 'neg', doesnt: 'neg',
+};
+
+function stemWord(w: string): string {
+  if (w.length <= 3) return w;
+  if (w.endsWith('ies') && w.length > 4) return `${w.slice(0, -3)}y`;
+  if (w.endsWith('ing') && w.length > 5) return w.slice(0, -3);
+  if (w.endsWith('ed') && w.length > 4) return w.slice(0, -2);
+  if (w.endsWith('s') && !w.endsWith('ss') && w.length > 3) return w.slice(0, -1);
+  if (w.endsWith('e') && w.length > 3) return w.slice(0, -1);
+  return w;
+}
+
+function canonicalTopicKey(label: string): string {
+  const tokens = label
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((t) => TOKEN_ALIASES[t] || t)
+    .filter((t) => t === 'neg' || !STOPWORDS.has(t))
+    .map(stemWord)
+    .filter(Boolean);
+  if (tokens.length === 0) return label.trim().toLowerCase();
+  return Array.from(new Set(tokens)).sort().join('|');
+}
+
 function getRange(tf: string): { start: Date | null; end: Date | null } {
   const now = new Date();
   switch (tf) {
@@ -106,12 +146,13 @@ export function GranularityTab() {
       if (error) throw error;
 
       const map = new Map<string, TopicAgg>();
+      const labelCounts = new Map<string, Map<string, number>>();
       let objections = 0;
       (rows || []).forEach((r: any) => {
         const label = (r.topic || '').trim();
         if (!label) return;
-        // Group case-insensitively so "Bad timing" and "Bad Timing" form one bubble.
-        const key = label.toLowerCase();
+        // Fold near-identical topics (case, plurals, word order, synonyms) into one bubble.
+        const key = canonicalTopicKey(label);
         let agg = map.get(key);
         if (!agg) {
           agg = {
@@ -126,6 +167,9 @@ export function GranularityTab() {
           };
           map.set(key, agg);
         }
+        const counts = labelCounts.get(key) || new Map<string, number>();
+        counts.set(label, (counts.get(label) || 0) + 1);
+        labelCounts.set(key, counts);
         agg.count++;
         if (r.is_objection) {
           agg.objectionCount++;
@@ -136,6 +180,21 @@ export function GranularityTab() {
         if (r.rep_user_id) agg.reps[r.rep_user_id] = (agg.reps[r.rep_user_id] || 0) + 1;
         if (r.lead_id) agg.leads.add(r.lead_id);
         if (r.raw_phrase && agg.phrases.length < 12) agg.phrases.push(r.raw_phrase);
+      });
+
+      // Name each merged bubble after its most frequently seen label.
+      map.forEach((agg, key) => {
+        const counts = labelCounts.get(key);
+        if (!counts) return;
+        let best = agg.topic;
+        let bestN = -1;
+        counts.forEach((n, lbl) => {
+          if (n > bestN) {
+            bestN = n;
+            best = lbl;
+          }
+        });
+        agg.topic = best;
       });
 
       const aggregated = Array.from(map.values()).sort((a, b) => b.count - a.count);

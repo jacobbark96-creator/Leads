@@ -12,6 +12,17 @@ const BATCH_PER_TABLE = 3;
 interface CandidateNote {
   id: string;
   recording_url: string | null;
+  content: string | null;
+}
+
+// Coaching is only generated for genuine conversations: calls that were
+// answered and lasted longer than 30 seconds. Voicemails, missed calls and
+// very short calls are not worth coaching.
+function isCoachableCall(content: string | null | undefined): boolean {
+  if (!content || !content.includes(': Answered (')) return false;
+  const match = content.match(/(\d+)\s*seconds?/i);
+  if (!match) return false;
+  return parseInt(match[1], 10) > 30;
 }
 
 /**
@@ -51,7 +62,7 @@ async function summariseNote(
   if (table === 'lead_notes') {
     summaryUpdate.insights_status = null;
     summaryUpdate.insights_at = null;
-    if (result.coaching) {
+    if (result.coaching && isCoachableCall(note.content)) {
       summaryUpdate.coaching_summary = result.coaching;
       summaryUpdate.coaching_status = 'done';
       summaryUpdate.coaching_at = now;
@@ -70,8 +81,14 @@ async function summariseNote(
  */
 async function backfillCoaching(
   supabase: SupabaseClient,
-  note: { id: string; ai_summary: string | null }
+  note: { id: string; ai_summary: string | null; content: string | null }
 ): Promise<boolean> {
+  // Only coach genuinely answered calls longer than 30 seconds.
+  if (!isCoachableCall(note.content)) {
+    await supabase.from('lead_notes').update({ coaching_status: 'skipped' }).eq('id', note.id);
+    return false;
+  }
+
   const summary = (note.ai_summary || '').trim();
   if (!summary) {
     await supabase.from('lead_notes').update({ coaching_status: 'skipped' }).eq('id', note.id);
@@ -133,7 +150,7 @@ export async function GET(req: Request) {
       const table = tableParam === 'contractor' ? 'contractor_notes' : 'lead_notes';
       const { data: note } = await supabase
         .from(table)
-        .select('id, recording_url')
+        .select('id, recording_url, content')
         .eq('id', noteId)
         .maybeSingle();
 
@@ -173,7 +190,7 @@ export async function GET(req: Request) {
     for (const table of tables) {
       const { data: candidates, error } = await supabase
         .from(table)
-        .select('id, recording_url')
+        .select('id, recording_url, content')
         .ilike('content', '📞 Call by %')
         .not('recording_url', 'is', null)
         .is('ai_summary', null)
@@ -198,7 +215,8 @@ export async function GET(req: Request) {
     // the Improvement Centre. Derive it from the stored summary (no audio).
     const { data: coachCandidates, error: coachError } = await supabase
       .from('lead_notes')
-      .select('id, ai_summary')
+      .select('id, ai_summary, content')
+      .ilike('content', '%: Answered (%')
       .not('ai_summary', 'is', null)
       .is('coaching_summary', null)
       .or('coaching_status.is.null,coaching_status.eq.pending')
@@ -208,7 +226,7 @@ export async function GET(req: Request) {
     if (coachError) {
       console.error('summarize-calls: failed to load coaching candidates', coachError);
     } else {
-      for (const note of (coachCandidates || []) as Array<{ id: string; ai_summary: string | null }>) {
+      for (const note of (coachCandidates || []) as Array<{ id: string; ai_summary: string | null; content: string | null }>) {
         const ok = await backfillCoaching(supabase, note);
         if (ok) backfilled++;
       }

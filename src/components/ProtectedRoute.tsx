@@ -122,9 +122,14 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowe
         const path = pathname || '';
         let hasAccess = false;
 
+        // The Improvement Centre is available to all staff roles from the hub.
+        if (path.startsWith('/staff/improvement-centre')) {
+          hasAccess = true;
+        }
+
         // Admin role: only has access to admin-crm
         if (profile.role === 'admin') {
-          if (path === '/staff' || path === '/') {
+          if (path === '/staff' || path === '/' || path.startsWith('/staff/improvement-centre')) {
             hasAccess = true;
           } else if (path.startsWith('/admin-crm')) {
             hasAccess = true;

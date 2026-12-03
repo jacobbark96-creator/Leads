@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { summarizeCallRecording } from '@/lib/callSummary';
+import { summarizeCallRecording, deriveCoachingFromSummary } from '@/lib/callSummary';
 
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
@@ -37,23 +37,71 @@ async function summariseNote(
     return 'failed';
   }
 
+  const now = new Date().toISOString();
   const summaryUpdate: Record<string, unknown> = {
     ai_summary: result.summary,
     ai_summary_status: 'done',
-    ai_summary_at: new Date().toISOString(),
+    ai_summary_at: now,
   };
 
   // A fresh summary is new text for the Granularity extractor, so clear any
   // previous insights marker and let it be re-analysed. Only lead_notes carry
-  // the insights columns (contractor_notes do not).
+  // the insights columns (contractor_notes do not). Per-call coaching (used by
+  // the Improvement Centre) is also stored on the note here.
   if (table === 'lead_notes') {
     summaryUpdate.insights_status = null;
     summaryUpdate.insights_at = null;
+    if (result.coaching) {
+      summaryUpdate.coaching_summary = result.coaching;
+      summaryUpdate.coaching_status = 'done';
+      summaryUpdate.coaching_at = now;
+    }
   }
 
   await supabase.from(table).update(summaryUpdate).eq('id', note.id);
 
   return 'done';
+}
+
+/**
+ * Backfill coaching onto a call note that already has an AI summary but no
+ * coaching yet. Text-only (no audio fetch), so it also works once the Twilio
+ * recording has expired.
+ */
+async function backfillCoaching(
+  supabase: SupabaseClient,
+  note: { id: string; ai_summary: string | null }
+): Promise<boolean> {
+  const summary = (note.ai_summary || '').trim();
+  if (!summary) {
+    await supabase.from('lead_notes').update({ coaching_status: 'skipped' }).eq('id', note.id);
+    return false;
+  }
+
+  // No point coaching a voicemail / no-answer call.
+  if (summary.toLowerCase().startsWith('no conversation')) {
+    await supabase.from('lead_notes').update({ coaching_status: 'skipped' }).eq('id', note.id);
+    return false;
+  }
+
+  await supabase.from('lead_notes').update({ coaching_status: 'processing' }).eq('id', note.id);
+
+  const coaching = await deriveCoachingFromSummary(summary);
+  if (!coaching) {
+    await supabase.from('lead_notes').update({ coaching_status: 'failed' }).eq('id', note.id);
+    return false;
+  }
+
+  await supabase
+    .from('lead_notes')
+    .update({
+      coaching_summary: coaching,
+      coaching_status: 'done',
+      coaching_at: new Date().toISOString(),
+    })
+    .eq('id', note.id);
+
+  return true;
 }
 
 // GET /api/cron/summarize-calls
@@ -77,6 +125,7 @@ export async function GET(req: Request) {
 
   let processed = 0;
   let failed = 0;
+  let backfilled = 0;
 
   try {
     // --- Single note mode (immediate trigger) ---
@@ -144,7 +193,28 @@ export async function GET(req: Request) {
       }
     }
 
-    return NextResponse.json({ success: true, processed, failed });
+    // --- Coaching backfill (lead_notes only) ---
+    // Calls summarised before coaching existed still need per-call coaching for
+    // the Improvement Centre. Derive it from the stored summary (no audio).
+    const { data: coachCandidates, error: coachError } = await supabase
+      .from('lead_notes')
+      .select('id, ai_summary')
+      .not('ai_summary', 'is', null)
+      .is('coaching_summary', null)
+      .or('coaching_status.is.null,coaching_status.eq.pending')
+      .order('created_at', { ascending: false })
+      .limit(BATCH_PER_TABLE);
+
+    if (coachError) {
+      console.error('summarize-calls: failed to load coaching candidates', coachError);
+    } else {
+      for (const note of (coachCandidates || []) as Array<{ id: string; ai_summary: string | null }>) {
+        const ok = await backfillCoaching(supabase, note);
+        if (ok) backfilled++;
+      }
+    }
+
+    return NextResponse.json({ success: true, processed, failed, backfilled });
   } catch (error: any) {
     console.error('Error in summarize-calls cron:', error);
     return NextResponse.json({ error: error.message }, { status: 500 });

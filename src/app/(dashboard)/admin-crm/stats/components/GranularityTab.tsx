@@ -47,6 +47,21 @@ const CATEGORY_COLORS: Record<string, string> = {
 
 const COMPLETED_STATUSES = ['qualified', 'sold', 'won'];
 
+// A lead counts as residential when its property type mentions "residential",
+// regardless of the stored lead_type. building_type is free-text, so match loosely.
+function isResidentialProperty(buildingType: string | null | undefined): boolean {
+  return !!buildingType && buildingType.toLowerCase().includes('resid');
+}
+
+function effectiveSegment(
+  lead: { lead_type?: string | null; building_type?: string | null } | null | undefined
+): Segment | null {
+  if (!lead) return null;
+  if (isResidentialProperty(lead.building_type)) return 'residential';
+  const lt = (lead.lead_type || '').toLowerCase();
+  return lt === 'residential' || lt === 'commercial' ? lt : null;
+}
+
 // Fold near-identical topic labels into one bucket so bubbles reflect true
 // frequency. "Not interested" and "No interest" normalise to the same key, as
 // do "Rented premises" and "Rent the premises".
@@ -139,16 +154,38 @@ export function GranularityTab() {
         .select('topic, category, is_objection, sentiment, rep_user_id, lead_id, raw_phrase, lead_type, note_created_at');
       if (start) q = q.gte('note_created_at', start.toISOString());
       if (end) q = q.lte('note_created_at', end.toISOString());
-      if (segment !== 'all') q = q.eq('lead_type', segment);
       if (selectedUser) q = q.eq('rep_user_id', selectedUser);
 
-      const { data: rows, error } = await q.limit(10000);
+      const { data: allRows, error } = await q.limit(10000);
       if (error) throw error;
+
+      // Property type lives on `leads`, not on the insights table, so membership
+      // of a segment is resolved against the lead's building_type. A lead whose
+      // building_type mentions "residential" counts as Residential even when its
+      // stored lead_type is commercial.
+      let segById: Record<string, Segment | null> = {};
+      if (segment !== 'all') {
+        const leadIds = Array.from(
+          new Set((allRows || []).map((r: any) => r.lead_id).filter(Boolean))
+        );
+        for (let i = 0; i < leadIds.length; i += 200) {
+          const { data: ls } = await supabase
+            .from('leads')
+            .select('id, lead_type, building_type')
+            .in('id', leadIds.slice(i, i + 200));
+          (ls || []).forEach((l: any) => {
+            segById[l.id] = effectiveSegment(l);
+          });
+        }
+      }
+      const rows = (allRows || []).filter(
+        (r: any) => segment === 'all' || segById[r.lead_id] === segment
+      );
 
       const map = new Map<string, TopicAgg>();
       const labelCounts = new Map<string, Map<string, number>>();
       let objections = 0;
-      (rows || []).forEach((r: any) => {
+      rows.forEach((r: any) => {
         const label = (r.topic || '').trim();
         if (!label) return;
         // Fold near-identical topics (case, plurals, word order, synonyms) into one bubble.
@@ -228,7 +265,7 @@ export function GranularityTab() {
       if (leadIds.length) {
         const { data } = await supabase
           .from('leads')
-          .select('id, name, company, status, qualified_at, lead_type')
+          .select('id, name, company, status, qualified_at, lead_type, building_type')
           .in('id', leadIds);
         leadRows = data || [];
       }
@@ -241,7 +278,7 @@ export function GranularityTab() {
         if (!lead) return;
         const completed = !!lead.qualified_at || COMPLETED_STATUSES.includes((lead.status || '').toLowerCase());
         if (completed) return;
-        if (segment !== 'all' && lead.lead_type !== segment) return;
+        if (segment !== 'all' && effectiveSegment(lead) !== segment) return;
 
         let m = missedMap.get(n.lead_id);
         if (!m) {
@@ -304,7 +341,7 @@ export function GranularityTab() {
           .select('id, name, company')
           .in('id', ids.slice(i, i + 200));
         (data || []).forEach((l: any) => {
-          const label = (l.name || l.company || '').trim();
+          const label = (l.company || l.name || '').trim();
           if (label) resolved[l.id] = label;
         });
       }

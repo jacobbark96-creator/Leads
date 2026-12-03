@@ -30,6 +30,10 @@ export default {
         'float-slow': {
           '0%, 100%': { transform: 'translateY(0)' },
           '50%': { transform: 'translateY(-10px)' },
+        },
+        'edge-spin': {
+          '0%': { transform: 'rotate(0deg)' },
+          '100%': { transform: 'rotate(360deg)' },
         }
       },
       animation: {
@@ -37,6 +41,7 @@ export default {
         'shimmer-delayed': 'shimmer 4s ease-in-out infinite 2s',
         float: 'float 6s ease-in-out infinite',
         'float-slow': 'float-slow 8s ease-in-out infinite',
+        'edge-spin': 'edge-spin 3.5s linear infinite',
       }
     },
   },

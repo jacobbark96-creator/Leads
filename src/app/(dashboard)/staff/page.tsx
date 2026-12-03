@@ -367,15 +367,22 @@ export default function StaffPortal() {
             {/* LEFT COLUMN: Tasks & Live Feed */}
             <div className="lg:col-span-4 flex flex-col gap-4 md:gap-2 min-h-[600px] md:min-h-0">
               <Link href="/staff/improvement-centre" className="group block shrink-0">
-                <div className="relative overflow-hidden rounded-2xl border border-blue-500/20 bg-gradient-to-r from-blue-600/20 via-indigo-600/10 to-transparent p-4 flex items-center gap-4 transition-all hover:border-blue-500/40 hover:from-blue-600/30">
-                  <div className="w-11 h-11 rounded-xl bg-blue-500/20 flex items-center justify-center shrink-0">
-                    <GraduationCap className="w-6 h-6 text-blue-400" />
+                <div className="relative overflow-hidden rounded-2xl p-[1.5px] bg-[#0a0f1c]">
+                  {/* Blue light running around the edge */}
+                  <div
+                    className="pointer-events-none absolute top-1/2 left-1/2 h-[300%] w-[300%] -translate-x-1/2 -translate-y-1/2 animate-edge-spin"
+                    style={{ background: 'conic-gradient(from 0deg, transparent 0deg, transparent 250deg, rgba(37,99,235,0.7) 300deg, #60a5fa 340deg, #bfdbfe 355deg, transparent 360deg)' }}
+                  />
+                  <div className="relative rounded-2xl bg-[#0a0f1c] bg-gradient-to-r from-blue-600/20 via-indigo-600/10 to-transparent p-4 flex items-center gap-4 transition-colors group-hover:from-blue-600/30">
+                    <div className="w-11 h-11 rounded-xl bg-blue-500/20 flex items-center justify-center shrink-0">
+                      <GraduationCap className="w-6 h-6 text-blue-400" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-bold text-white">Improvement Centre</p>
+                      <p className="text-[10px] text-gray-400 font-medium truncate">Listen to your calls & get AI coaching</p>
+                    </div>
+                    <ArrowRight className="w-5 h-5 text-gray-500 shrink-0 transition-all group-hover:text-blue-400 group-hover:translate-x-0.5" />
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-bold text-white">Improvement Centre</p>
-                    <p className="text-[10px] text-gray-400 font-medium truncate">Listen to your calls & get AI coaching</p>
-                  </div>
-                  <ArrowRight className="w-5 h-5 text-gray-500 shrink-0 transition-all group-hover:text-blue-400 group-hover:translate-x-0.5" />
                 </div>
               </Link>
               <div className={isAdminAccount ? "flex-1 min-h-0 md:overflow-hidden" : "flex-[0.35] min-h-0 md:overflow-hidden"}>

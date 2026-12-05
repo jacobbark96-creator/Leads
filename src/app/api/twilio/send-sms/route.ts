@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
   try {
-    const { to, body, userId, template, templateData, mediaUrl, leadId } = await req.json();
+    const { to, body, userId, template, templateData, mediaUrl, leadId, fromNumber } = await req.json();
     if (!to || !body || !userId) {
       return NextResponse.json({ error: 'Missing parameters' }, { status: 400 });
     }
@@ -42,13 +42,13 @@ export async function POST(req: Request) {
     let formattedTo = normalizeNumber(to);
     const isWhatsApp = formattedTo.startsWith('whatsapp:');
 
-    let fromNumber = providerType === 'telnyx' ? user?.telnyx_number : user?.twilio_number;
+    let fromNumberRaw = fromNumber || (providerType === 'telnyx' ? user?.telnyx_number : user?.twilio_number);
     
-    if (!isWhatsApp && !fromNumber) {
+    if (!isWhatsApp && !fromNumberRaw) {
       return NextResponse.json({ error: `User does not have a ${providerType} number` }, { status: 400 });
     }
 
-    let formattedFrom = isWhatsApp ? '' : normalizeNumber(fromNumber);
+    let formattedFrom = isWhatsApp ? '' : normalizeNumber(fromNumberRaw);
     
     if (isWhatsApp) {
       // Always use the explicit WhatsApp number to avoid Channel errors

@@ -661,6 +661,8 @@ function LeadDetailsV2Content() {
   const [isWriteupOpen, setIsWriteupOpen] = useState(false);
   const [isPricePromotionModalOpen, setIsPricePromotionModalOpen] = useState(false);
   const [isSmsChatOpen, setIsSmsChatOpen] = useState(false);
+  const [smsChatFromNumber, setSmsChatFromNumber] = useState<string | undefined>(undefined);
+  const [companySmsNumber, setCompanySmsNumber] = useState<string>('');
   const [matchedContractors, setMatchedContractors] = useState<any[]>([]);
   const [selectedContractors, setSelectedContractors] = useState<string[]>([]);
   const [isFetchingMatches, setIsFetchingMatches] = useState(false);
@@ -684,6 +686,25 @@ function LeadDetailsV2Content() {
       attemptGeocode(lead);
     }
   }, [isLoaded, lead?.id, lead?.location, lead?.latitude, lead?.longitude]);
+
+  // Fetch company SMS number (used for replying to inbound SMS)
+  useEffect(() => {
+    const fetchCompanySmsNumber = async () => {
+      try {
+        const { data } = await supabase
+          .from('system_settings')
+          .select('value')
+          .eq('key', 'company_sms_number')
+          .maybeSingle();
+        if (data?.value) {
+          setCompanySmsNumber(data.value);
+        }
+      } catch (err) {
+        console.error('Failed to fetch company SMS number:', err);
+      }
+    };
+    fetchCompanySmsNumber();
+  }, []);
 
   const [autocomplete, setAutocomplete] = useState<google.maps.places.Autocomplete | null>(null);
   const [buildingAutocomplete, setBuildingAutocomplete] = useState<google.maps.places.Autocomplete | null>(null);
@@ -2710,6 +2731,7 @@ function LeadDetailsV2Content() {
   const buildings = (lead as any)?.buildings || [];
   const buildingEnrichment = activeBuildingIndex > 0 ? buildings[activeBuildingIndex - 1] : null;
   const additionalContacts = companyEnrichment?.contacts || [];
+  const isResidential = lead.building_type === 'Residential';
 
   return (
     <div className="min-h-screen bg-[#f5f7fb] font-sans text-[#111827] flex flex-col md:overflow-hidden" style={{ zoom: typeof window !== 'undefined' && window.innerWidth < 768 ? 1 : 0.67, height: typeof window !== 'undefined' && window.innerWidth < 768 ? 'auto' : '149.25vh' }}>
@@ -2867,49 +2889,55 @@ function LeadDetailsV2Content() {
                   </button>
                 </div>
               )}
-              <div className="flex items-center gap-3 ml-auto md:ml-0">
+              {profile?.role === 'super_admin' && lead.status === 'qualified' && !lead.is_marketed && (
+                <div className="flex items-center gap-2">
+                  <button 
+                    onClick={() => setIsInHouseConfirmOpen(true)}
+                    className="bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-sm font-bold shadow-sm hover:bg-emerald-700 transition-colors whitespace-nowrap"
+                  >
+                    In-House
+                  </button>
+                  {(!divisions || !divisions.find(d => d.id === lead.division_id)?.name?.toLowerCase()?.includes('residential')) && (
+                    <button 
+                      onClick={openMarketConfirmModal}
+                      className="bg-blue-600 text-white px-3 py-1.5 rounded-lg text-sm font-bold shadow-sm hover:bg-blue-700 transition-colors whitespace-nowrap"
+                    >
+                      Market Lead
+                    </button>
+                  )}
+                </div>
+              )}
+              {(lead.is_marketed || lead.status === 'marketplace' || lead.status === 'awaiting_sales' || (lead.status === 'qualified' && divisions?.find(d => d.id === lead.division_id)?.name?.toLowerCase()?.includes('residential'))) && (
+                <button 
+                  onClick={() => setIsWriteupOpen(true)}
+                  className="bg-gray-800 text-white px-3 py-1.5 rounded-lg text-sm font-bold shadow-sm hover:bg-gray-900 transition-colors whitespace-nowrap"
+                >
+                  Writeup
+                </button>
+              )}
+              <div className="flex items-center gap-3 md:gap-4 ml-auto">
                 <AdminNotifications />
                 <SmsNotifications />
                 {profile?.role === 'super_admin' && (
                   <button 
                     onClick={() => setIsMagicLinkModalOpen(true)}
                     title="Generate Magic Checkout Link"
-                    className="w-8 h-8 flex items-center justify-center text-indigo-600 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors shadow-sm ml-0 md:ml-2"
+                    className="w-8 h-8 flex items-center justify-center text-indigo-600 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors shadow-sm"
                   >
                     <span className="text-lg font-bold">£</span>
                   </button>
                 )}
-              </div>
-              <div className="flex flex-wrap md:flex-nowrap items-center gap-2 w-full md:w-auto">
-                {profile?.role === 'super_admin' && lead.status === 'qualified' && !lead.is_marketed && (
-                  <div className="flex items-center gap-2 w-full md:w-auto">
-                    <button 
-                      onClick={() => setIsInHouseConfirmOpen(true)}
-                      className="flex-1 md:flex-none bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-sm font-bold shadow-sm hover:bg-emerald-700 transition-colors whitespace-nowrap"
-                    >
-                      In-House
-                    </button>
-                    {(!divisions || !divisions.find(d => d.id === lead.division_id)?.name?.toLowerCase()?.includes('residential')) && (
-                      <button 
-                        onClick={openMarketConfirmModal}
-                        className="flex-1 md:flex-none bg-blue-600 text-white px-3 py-1.5 rounded-lg text-sm font-bold shadow-sm hover:bg-blue-700 transition-colors whitespace-nowrap"
-                      >
-                        Market Lead
-                      </button>
-                    )}
-                  </div>
-                )}
                 <div className="relative">
                   <button 
                     onClick={() => setIsReferDropdownOpen(!isReferDropdownOpen)}
-                    className="flex-1 md:flex-none bg-indigo-600 text-white px-3 py-1.5 rounded-lg text-sm font-bold shadow-sm hover:bg-indigo-700 transition-colors whitespace-nowrap flex items-center gap-1"
+                    className="bg-indigo-600 text-white px-3 py-1.5 rounded-lg text-sm font-bold shadow-sm hover:bg-indigo-700 transition-colors whitespace-nowrap flex items-center gap-1"
                   >
                     Refer
                     <svg className={`w-4 h-4 transition-transform ${isReferDropdownOpen ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
                   </button>
                   
                   {isReferDropdownOpen && (
-                    <div className="absolute top-full mt-1 left-0 w-48 bg-white border border-gray-200 rounded-xl shadow-lg py-1 z-50">
+                    <div className="absolute top-full mt-1 right-0 w-48 bg-white border border-gray-200 rounded-xl shadow-lg py-1 z-50">
                       {!lead.company && (
                         <button
                           onClick={handleReferToResidential}
@@ -2927,15 +2955,7 @@ function LeadDetailsV2Content() {
                     </div>
                   )}
                 </div>
-                {(lead.is_marketed || lead.status === 'marketplace' || lead.status === 'awaiting_sales' || (lead.status === 'qualified' && divisions?.find(d => d.id === lead.division_id)?.name?.toLowerCase()?.includes('residential'))) && (
-                  <button 
-                    onClick={() => setIsWriteupOpen(true)}
-                    className="flex-1 md:flex-none bg-gray-800 text-white px-3 py-1.5 rounded-lg text-sm font-bold shadow-sm hover:bg-gray-900 transition-colors whitespace-nowrap"
-                  >
-                    Writeup
-                  </button>
-                )}
-                <div className="flex items-center gap-2 ml-auto">
+                <div className="flex items-center gap-2">
                   <button 
                     onClick={goToPrevLead} 
                     disabled={!prevLeadId} 
@@ -2992,6 +3012,40 @@ function LeadDetailsV2Content() {
                 >
                   {lead.domain}
                 </a>
+              )}
+
+              {isResidential && (
+                <div className="flex items-center justify-center gap-2 mt-3">
+                  <button onClick={() => onCallClick(lead.phone || '')} className="group relative p-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center justify-center transition-colors shadow-sm">
+                    <Phone className="w-4 h-4" />
+                    <span className="hidden md:block absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1.5 bg-gray-900 text-white text-xs font-medium rounded opacity-0 group-hover:opacity-100 whitespace-nowrap pointer-events-none z-[100] transition-opacity shadow-lg">
+                      {lead.phone || 'No phone'}
+                      <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-gray-900"></span>
+                    </span>
+                  </button>
+                  <button onClick={() => setIsSmsChatOpen(true)} className="group relative p-2 bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 flex items-center justify-center transition-colors shadow-sm">
+                    <MessageSquare className="w-4 h-4" />
+                    <span className="hidden md:block absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1.5 bg-gray-900 text-white text-xs font-medium rounded opacity-0 group-hover:opacity-100 whitespace-nowrap pointer-events-none z-[100] transition-opacity shadow-lg">
+                      {lead.phone || 'No phone'}
+                      <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-gray-900"></span>
+                    </span>
+                  </button>
+                  {lead.email && (
+                    <button 
+                      onClick={() => {
+                        setEmailModalType(undefined);
+                        setIsEmailModalOpen(true);
+                      }} 
+                      className="group relative p-2 bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 flex items-center justify-center transition-colors shadow-sm"
+                    >
+                      <Mail className="w-4 h-4" />
+                      <span className="hidden md:block absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1.5 bg-gray-900 text-white text-xs font-medium rounded opacity-0 group-hover:opacity-100 whitespace-nowrap pointer-events-none z-[100] transition-opacity shadow-lg">
+                        {lead.email}
+                        <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-gray-900"></span>
+                      </span>
+                    </button>
+                  )}
+                </div>
               )}
               
               <div className="flex gap-2 mt-4 w-full">
@@ -3078,7 +3132,67 @@ function LeadDetailsV2Content() {
               </div>
             </div>
 
-            {/* 2. COMPANY SNAPSHOT CARD */}
+            {/* 2. COMPANY SNAPSHOT CARD (commercial only) / LEAD OVERVIEW (residential) */}
+            {isResidential ? (
+              <div className="bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-4 shrink-0">
+                <div className="flex items-center justify-between mb-3">
+                  <h3 className="text-xs font-semibold text-gray-900 uppercase tracking-wider">Lead Overview</h3>
+                  <button onClick={() => handleEditClick('overview')} className="text-gray-400 hover:text-blue-600 transition-colors">
+                    {editingCard === 'overview' ? <Save className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <div className="flex flex-col gap-2">
+                  <div className="flex justify-between items-center py-1 border-b border-gray-50">
+                    <span className="text-gray-500 text-xs">Status</span>
+                    {editingCard === 'overview' ? (
+                      <select value={editForm.status || 'fresh'} onChange={e => setEditForm({...editForm, status: e.target.value})} className="border rounded px-1.5 py-0.5 text-xs w-32 focus:ring-1 focus:ring-blue-500">
+                        <option value="fresh">Fresh</option>
+                        <option value="qualified">Qualified</option>
+                        <option value="rest">Rest</option>
+                        <option value="long-term">Long-Term</option>
+                        <option value="potential">Potential</option>
+                        <option value="dnc">DNC</option>
+                        <option value="call back">Call Back</option>
+                      </select>
+                    ) : (
+                      <span className="text-gray-900 text-sm font-medium capitalize">{lead.status}</span>
+                    )}
+                  </div>
+                  <div className="flex justify-between items-center py-1 border-b border-gray-50">
+                    <span className="text-gray-500 text-xs">Owner</span>
+                    {editingCard === 'overview' ? (
+                      <select value={editForm.assigned_to || 'unassigned'} onChange={e => setEditForm({...editForm, assigned_to: e.target.value === 'unassigned' ? null : e.target.value})} className="border rounded px-1.5 py-0.5 text-xs w-32 focus:ring-1 focus:ring-blue-500">
+                        <option value="unassigned">Unassigned</option>
+                        {staffUsers.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+                      </select>
+                    ) : (
+                      <span className="text-gray-900 text-sm font-medium flex items-center gap-2">
+                        {lead.assigned_to ? (
+                          <>
+                            <div className="w-4 h-4 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-[10px] font-bold">
+                              {getInitials(staffUsers.find(u => u.id === lead.assigned_to)?.name || '?')}
+                            </div> 
+                            {staffUsers.find(u => u.id === lead.assigned_to)?.name || 'Unknown'}
+                          </>
+                        ) : 'Unassigned'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex justify-between items-center py-1 border-b border-gray-50">
+                    <span className="text-gray-500 text-xs">Lead Source</span>
+                    {editingCard === 'overview' ? (
+                      <input type="text" value={editForm.upload_name || ''} onChange={e => setEditForm({...editForm, upload_name: e.target.value})} className="border rounded px-1.5 py-0.5 text-xs text-right w-32 focus:ring-1 focus:ring-blue-500" />
+                    ) : (
+                      <span className="text-gray-900 text-sm font-medium truncate max-w-[120px]" title={lead.upload_name || 'N/A'}>{lead.upload_name || 'Manual'}</span>
+                    )}
+                  </div>
+                  <div className="flex justify-between items-center py-1">
+                    <span className="text-gray-500 text-xs">First Contact</span>
+                    <span className="text-gray-900 text-sm font-medium">{new Date(lead.created_at).toLocaleDateString()}</span>
+                  </div>
+                </div>
+              </div>
+            ) : (
             <div className="bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-4 shrink-0">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="text-xs font-semibold text-gray-900 uppercase tracking-wider flex items-center gap-2">
@@ -3214,6 +3328,7 @@ function LeadDetailsV2Content() {
                 )}
                 </div>
               </div>
+            )}
 
 
 
@@ -3316,9 +3431,10 @@ function LeadDetailsV2Content() {
           <div className="flex-1 grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_320px] md:grid-rows-[auto_auto_minmax(0,1fr)] gap-4 min-h-0 min-w-0">
             
             {/* TOP CONTACT & ADDITIONAL CONTACTS ROW */}
+            {!isResidential && (
             <div className="md:col-span-2 md:col-start-1 md:row-start-1 flex flex-col md:flex-row gap-4 shrink-0 overflow-visible relative">
               {/* PRIMARY CONTACT HEADER CARD */}
-              <div className="bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-4 md:p-5 flex flex-col md:flex-row items-start md:items-center justify-between w-full md:w-[60%] lg:w-[70%] overflow-visible relative gap-4">
+              <div className={`bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-4 md:p-5 flex flex-col md:flex-row items-start md:items-center justify-between w-full ${isResidential ? '' : 'md:w-[60%] lg:w-[70%]'} overflow-visible relative gap-4`}>
                 <div className="flex items-center gap-4">
                   <div className="w-12 h-12 md:w-14 md:h-14 rounded-full bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 font-bold text-lg flex-shrink-0 relative overflow-hidden">
                     <img src={`https://ui-avatars.com/api/?name=${encodeURIComponent(lead.name || 'Unknown')}&background=0D8ABC&color=fff`} alt="Contact Avatar" className="w-full h-full object-cover" />
@@ -3381,6 +3497,7 @@ function LeadDetailsV2Content() {
             </div>
 
             {/* ADDITIONAL CONTACTS HEADER CARD */}
+            {!isResidential && (
             <div className="bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-4 w-full md:w-[40%] lg:w-[30%] flex flex-col overflow-visible relative">
                <div className="flex items-center justify-between mb-3 shrink-0">
                 <h3 className="text-xs font-semibold text-gray-900 uppercase tracking-wider flex items-center gap-2">
@@ -3468,10 +3585,13 @@ function LeadDetailsV2Content() {
                 })()}
               </div>
             </div>
+            )}
           </div>
+            )}
 
             {/* TOP 3 CARDS */}
-            <div className="md:col-span-2 md:col-start-1 md:row-start-2 grid grid-cols-1 lg:grid-cols-3 gap-4 shrink-0 mb-4">
+            <div className={`${isResidential ? 'md:col-start-1 md:row-start-1 flex flex-row gap-4' : 'md:col-span-2 md:col-start-1 md:row-start-2 grid grid-cols-1 lg:grid-cols-3'} ${isResidential ? '' : 'grid'} ${isResidential ? 'shrink-0 mb-4' : 'gap-4 shrink-0 mb-4'}`}>
+              {!isResidential && (
               <div className="bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5">
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wider">Lead Overview</h3>
@@ -3565,6 +3685,8 @@ function LeadDetailsV2Content() {
                   </div>
                 </div>
               </div>
+              )}
+              {!isResidential && (
               <div className="bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5">
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wider">
@@ -3755,7 +3877,8 @@ function LeadDetailsV2Content() {
                   })()
                 )}
               </div>
-                <div className="bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5">
+              )}
+                <div className={`bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5 ${isResidential ? 'flex-1 min-w-0' : ''}`}>
                   <div className="flex items-center justify-between mb-4">
                     <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wider">Key Information</h3>
                   <button onClick={() => handleEditClick('keyinfo')} className="text-gray-400 hover:text-blue-600 transition-colors">
@@ -3825,10 +3948,46 @@ function LeadDetailsV2Content() {
                   </div>
                 </div>
               </div>
+
+            {isResidential && (
+              <div className="bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5 flex-1 min-w-0 flex flex-col">
+                <div className="flex items-center justify-between mb-4 shrink-0">
+                  <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wider">Tasks</h3>
+                  <button onClick={() => setIsCalendarModalOpen(true)} className="text-blue-600 hover:text-blue-700 bg-blue-50 p-1 rounded-md transition-colors">
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="flex flex-col gap-3 flex-1 overflow-y-auto min-h-0">
+                  {tasks && tasks.length > 0 ? (
+                    tasks.map(task => (
+                      <div key={task.id} className="flex items-start gap-2">
+                        {task.user_id === profile?.id ? (
+                          <input
+                            type="checkbox"
+                            className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                            onChange={() => handleCompleteTask(task.id)}
+                          />
+                        ) : (
+                          <div className="mt-0.5 w-3.5 h-3.5 rounded border border-gray-300 bg-gray-100 flex-shrink-0" title="Only the creator can complete this task"></div>
+                        )}
+                        <div className="flex flex-col">
+                          <span className="text-xs font-medium text-gray-900">{task.content}</span>
+                          <span className={`text-[10px] font-medium ${new Date(task.reminder_at) < new Date() ? 'text-red-500' : 'text-gray-500'}`}>
+                            Due {new Date(task.reminder_at).toLocaleDateString()}
+                          </span>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="text-xs text-gray-500 text-center mt-2">No pending tasks.</div>
+                  )}
+                </div>
+              </div>
+            )}
             </div>
 
             {/* BUILDING DETAILS (col 1, row 3) */}
-              <div className="md:col-start-1 md:row-start-3 bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5 flex flex-col h-auto md:h-full min-h-0">
+              <div className={`${isResidential ? 'md:col-start-1 md:col-span-1 md:row-start-2 md:row-span-2' : 'md:col-start-1 md:row-start-3'} bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5 flex flex-col h-auto md:h-full min-h-0`}>
                 <div className="flex items-center justify-between mb-4 shrink-0">
                   <div className="flex items-center gap-3">
                     <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wider">Building Details</h3>
@@ -4240,6 +4399,7 @@ function LeadDetailsV2Content() {
                       <span className="text-gray-900 text-sm font-medium">{(lead as any).solar_exposure || 'N/A'}</span>
                     )}
                   </div>
+                  {!isResidential && (
                   <div className="flex flex-col col-span-2 mt-2">
                       <div className="flex items-center justify-between mb-1">
                         <div className="flex items-center gap-2">
@@ -4287,6 +4447,7 @@ function LeadDetailsV2Content() {
                       </div>
                     )}
                   </div>
+                  )}
                 </div>
                 </div>
                 <div className="mt-4 pt-4 border-t border-gray-100 flex flex-wrap gap-2 shrink-0">
@@ -4295,7 +4456,7 @@ function LeadDetailsV2Content() {
                   <span className="px-2.5 py-1 bg-blue-50 text-blue-600 text-[11px] font-semibold rounded-md">EV Charging Potential</span>
                 </div>
               </div>
-              <div className={`${isBdLead ? 'p-0 overflow-hidden' : 'bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5'} md:col-start-2 md:col-span-2 md:row-start-3 flex flex-col h-auto md:h-full min-h-[400px]`}>
+              <div className={`${isBdLead ? 'p-0 overflow-hidden' : 'bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5'} ${isResidential ? 'md:col-start-2 md:col-span-2 md:row-start-1 md:row-span-3' : 'md:col-start-2 md:col-span-2 md:row-start-3'} flex flex-col h-auto md:h-full ${isResidential ? 'min-h-[520px]' : 'min-h-[400px]'}`}>
                 {isBdLead ? (
                   <BdEmailSender lead={lead!} user={profile!} onSendSuccess={fetchLeadAndNotes} />
                 ) : (
@@ -4303,7 +4464,7 @@ function LeadDetailsV2Content() {
                     <h3 className="text-sm font-semibold text-gray-900 mb-4 uppercase tracking-wider shrink-0">Team Notes</h3>
                     <div className="flex-1 flex flex-col min-h-0 bg-gray-50/50 rounded-lg border border-gray-100 overflow-hidden">
                       <div className="flex-1 p-4 overflow-y-auto flex flex-col gap-4" ref={notesEndRef}>
-                        {Array.isArray(notes) ? notes.map(note => {
+                        {Array.isArray(notes) ? notes.map((note, idx) => {
                           const isCall = note.content.startsWith('📞');
                           const isSmsSent = note.content.startsWith('✉️ Sent SMS:');
                           const isSmsReceived = note.content.startsWith('✉️ Received SMS:');
@@ -4314,16 +4475,32 @@ function LeadDetailsV2Content() {
                           const smsBody = isSmsNote ? note.content.replace(/^✉️ (?:Sent|Received) SMS:\s*/, '').trim() : '';
                           const hasMeaningfulSummary = !!note.ai_summary && !note.ai_summary.trim().toLowerCase().startsWith('no conversation');
                           const recordingState = getCallRecordingState(note);
+                          // Check if this SMS note is a chain continuation (previous note is also an SMS note)
+                          const prevNote = idx > 0 ? notes[idx - 1] : null;
+                          const prevIsSms = prevNote ? (prevNote.content.startsWith('✉️ Sent SMS:') || prevNote.content.startsWith('✉️ Received SMS:')) : false;
+                          const isSmsChain = isSmsNote && prevIsSms;
                           let activityIcon = <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>;
                           let activityBg = "bg-purple-100 text-purple-600";
                           if (isCall) { activityIcon = <Phone className="w-3.5 h-3.5" />; activityBg = "bg-green-100 text-green-600"; }
                           else if (isSmsNote) { activityIcon = <MessageSquare className="w-3.5 h-3.5" />; activityBg = "bg-blue-100 text-blue-600"; }
                           else if (isEmailNote) { activityIcon = <Mail className="w-3.5 h-3.5" />; activityBg = "bg-blue-100 text-blue-600"; }
                           else if (isTask) { activityIcon = <Calendar className="w-3.5 h-3.5" />; activityBg = "bg-amber-100 text-amber-600"; }
+                          const handleSmsReply = () => {
+                            // If replying to a received SMS, use the company number; otherwise use the user's number
+                            setSmsChatFromNumber(isSmsReceived && companySmsNumber ? companySmsNumber : undefined);
+                            setIsSmsChatOpen(true);
+                          };
                           return (
                             <React.Fragment key={note.id}>
                               {isActivity ? (
-                                <div className={`flex gap-3 ${isEmailNote ? 'cursor-pointer' : ''}`} onClick={() => isEmailNote && setSelectedNote(note)}>
+                                <div className={`flex gap-3 ${isEmailNote ? 'cursor-pointer' : ''} ${isSmsChain ? 'ml-8 relative' : ''}`} onClick={() => isEmailNote && setSelectedNote(note)}>
+                                  {isSmsChain && (
+                                    <div className="absolute -left-8 top-0 w-8 h-8 pointer-events-none">
+                                      <svg viewBox="0 0 32 32" className="w-full h-full text-gray-300" fill="none" stroke="currentColor" strokeWidth="1.5">
+                                        <path d="M16 0 V16 H28 L24 12 M24 20 L28 16" strokeLinecap="round" strokeLinejoin="round" />
+                                      </svg>
+                                    </div>
+                                  )}
                                   <div className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${activityBg}`}>{activityIcon}</div>
                                   <div className="flex flex-col flex-1 min-w-0">
                                     <div className="flex items-center justify-between gap-2">
@@ -4339,6 +4516,15 @@ function LeadDetailsV2Content() {
                                     )}
                                     <div className="flex items-center gap-2 flex-wrap mt-0.5">
                                       <span className="text-[10px] text-gray-500">{formatNoteTimestamp(note.created_at)}</span>
+                                      {isSmsNote && (
+                                        <button
+                                          onClick={(e) => { e.stopPropagation(); handleSmsReply(); }}
+                                          className="text-[10px] font-medium text-blue-600 hover:text-blue-700 hover:underline"
+                                          title={isSmsReceived && companySmsNumber ? `Reply from ${companySmsNumber}` : 'Reply'}
+                                        >
+                                          reply
+                                        </button>
+                                      )}
                                       {recordingState && (
                                         recordingState.href ? (
                                           <a href={recordingState.href} target="_blank" rel="noreferrer" className="text-[10px] font-medium text-blue-600 hover:text-blue-700">{recordingState.label}</a>
@@ -4419,15 +4605,16 @@ function LeadDetailsV2Content() {
             {/* REMOVED: Other Active Leads */}
 
           {/* RIGHT SIDEBAR (col 3, rows 1-2) */}
-          <aside className="md:col-start-3 md:row-start-1 md:row-span-2 flex flex-col gap-4 h-auto md:h-full min-h-0">
-            <div className="bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5 shrink-0">
+          {!isResidential && (
+          <aside className={`md:col-start-3 md:row-start-1 md:row-span-2 flex flex-col gap-4 h-auto md:h-full min-h-0`}>
+            <div className={`bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5 ${isResidential ? 'flex flex-col flex-1 min-h-[200px]' : 'shrink-0'}`}>
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wider">Tasks</h3>
                 <button onClick={() => setIsCalendarModalOpen(true)} className="text-blue-600 hover:text-blue-700 bg-blue-50 p-1 rounded-md transition-colors">
                   <Plus className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="flex flex-col gap-3">
+              <div className={`flex flex-col gap-3 ${isResidential ? 'flex-1 overflow-y-auto min-h-0' : ''}`}>
                 {tasks && tasks.length > 0 ? (
                   tasks.map(task => (
                     <div key={task.id} className="flex items-start gap-2">
@@ -4454,6 +4641,7 @@ function LeadDetailsV2Content() {
               </div>
             </div>
 
+            {!isResidential && (
             <div className="bg-white rounded-xl border border-[#e5e7eb] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-5 flex flex-col flex-1 min-h-[200px]">
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
@@ -4522,7 +4710,9 @@ function LeadDetailsV2Content() {
                 </div>
               )}
             </div>
+            )}
           </aside>
+          )}
           </div>
           </div>
         </div>
@@ -4882,6 +5072,7 @@ function LeadDetailsV2Content() {
           isOpen={isSmsChatOpen}
           onClose={() => setIsSmsChatOpen(false)}
           lead={lead}
+          fromNumber={smsChatFromNumber}
         />
       )}
 

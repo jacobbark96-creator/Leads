@@ -10,9 +10,10 @@ interface SmsChatModalProps {
   isOpen: boolean;
   onClose: () => void;
   lead: any;
+  fromNumber?: string;
 }
 
-export function SmsChatModal({ isOpen, onClose, lead }: SmsChatModalProps) {
+export function SmsChatModal({ isOpen, onClose, lead, fromNumber }: SmsChatModalProps) {
   const { profile } = useAuthStore();
   const [messages, setMessages] = useState<any[]>([]);
   const [replyText, setReplyText] = useState('');
@@ -53,7 +54,16 @@ export function SmsChatModal({ isOpen, onClose, lead }: SmsChatModalProps) {
               setMessages(prev => {
                 // Check if we already have it (optimistic update prevention)
                 if (prev.some(m => m.id === payload.new.id)) return prev;
-                return [...prev, payload.new].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+                // Remove any optimistic temp message that matches this real message
+                // (same body + direction) to avoid showing both.
+                const filtered = prev.filter(m => {
+                  if (!String(m.id).startsWith('temp-')) return true;
+                  return !(
+                    m.body === payload.new.body &&
+                    m.direction === payload.new.direction
+                  );
+                });
+                return [...filtered, payload.new].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
               });
               
               if (payload.new.direction === 'inbound') {
@@ -158,7 +168,8 @@ export function SmsChatModal({ isOpen, onClose, lead }: SmsChatModalProps) {
           to: contactNumber,
           body: text,
           userId: profile.id,
-          leadId: lead.id
+          leadId: lead.id,
+          fromNumber: fromNumber || undefined
         })
       });
 
@@ -167,9 +178,10 @@ export function SmsChatModal({ isOpen, onClose, lead }: SmsChatModalProps) {
         throw new Error(errorData.error || 'Failed to send message');
       }
 
-      // We let Realtime handle the actual insertion, so we can just remove the optimistic one 
-      // or let it be replaced. Let's just remove the optimistic one to avoid duplicates if Realtime is fast.
-      setMessages(prev => prev.filter(m => m.id !== tempId));
+      // We let Realtime handle the actual insertion, so we keep the optimistic
+      // message visible (marked as 'sent') until the real INSERT event arrives
+      // and replaces it via the duplicate check below.
+      setMessages(prev => prev.map(m => m.id === tempId ? { ...m, delivery_status: 'sent' } : m));
 
       toast.success('Message sent');
     } catch (err: any) {

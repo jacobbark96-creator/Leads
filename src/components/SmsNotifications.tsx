@@ -99,8 +99,7 @@ export function SmsNotifications() {
       const { data, error } = await supabase
         .from('sms_messages')
         .select('*')
-        // NOTE: `%` wildcard must be `%25` inside `.or()` filters.
-        .or(`user_id.eq.${profile.id},contact_number.ilike.%25${userTwilioNumber}%25`)
+        .or(`user_id.eq.${profile.id},contact_number.ilike.%${userTwilioNumber}%`)
         .order('created_at', { ascending: false });
       
       if (error) throw error;

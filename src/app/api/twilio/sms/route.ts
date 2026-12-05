@@ -25,18 +25,13 @@ export async function POST(req: Request) {
     const user = users?.find(u => u.twilio_number && u.twilio_number.replace(/[^\d]/g, '').endsWith(numberToMatch));
 
     // Match the incoming number against leads.phone / secondary_phone.
-    // Phone numbers are normalized on write (see migration
-    // 20261206000001_normalize_phone_numbers.sql), so a simple suffix match is
-    // fast and reliable.
-    // NOTE: In PostgREST `.or()` filters the `%` wildcard must be written as
-    // `%25` — otherwise it gets URL-decoded into the literal text (e.g. `%74`
-    // becomes `t`), and the pattern matches nothing.
+    // Done via a Postgres RPC (find_lead_by_phone) so the phone matching runs
+    // entirely in SQL — this avoids PostgREST URL-encoding the `%` wildcard
+    // inside `.or()` filters, which previously caused the pattern to be
+    // silently corrupted (e.g. `%74` decoded to `t`).
     const fromMatch = fromNumber.replace(/[^\d]/g, '').slice(-10);
-    const pattern = `%25${fromMatch}%25`;
-    const { data: leads, error: leadMatchError } = await supabase.from('leads')
-      .select('id, name, user_id')
-      .or(`phone.ilike.${pattern},secondary_phone.ilike.${pattern}`)
-      .limit(1);
+    const { data: leads, error: leadMatchError } = await supabase
+      .rpc('find_lead_by_phone', { p_phone_digits: fromMatch });
     if (leadMatchError) {
       console.error('[twilio/sms] lead match error:', leadMatchError);
     }

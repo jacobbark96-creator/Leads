@@ -2,9 +2,10 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
-import { Loader2, GripVertical, User, Building, MapPin } from 'lucide-react';
+import { Loader2, GripVertical, User, Building, MapPin, Plus } from 'lucide-react';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
+import { AddLeadModal } from '@/components/AddLeadModal';
 
 export default function ResidentialKanban() {
   const { profile } = useAuthStore();
@@ -12,6 +13,7 @@ export default function ResidentialKanban() {
   const [newLeads, setNewLeads] = useState<any[]>([]);
   const [assignedLeads, setAssignedLeads] = useState<any[]>([]);
   const [draggingLeadId, setDraggingLeadId] = useState<string | null>(null);
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
 
   const fetchLeads = async () => {
     if (!profile) return;
@@ -149,9 +151,18 @@ export default function ResidentialKanban() {
 
   return (
     <div className="font-sans text-gray-900 h-[calc(100vh-8rem)] flex flex-col">
-      <div className="mb-6">
-        <h1 className="text-xl font-bold tracking-tight text-gray-900">Residential Leads Pool</h1>
-        <p className="text-sm text-gray-500 mt-1">Drag new leads to your assigned column to claim them.</p>
+      <div className="mb-6 flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-gray-900">Residential Leads Pool</h1>
+          <p className="text-sm text-gray-500 mt-1">Drag new leads to your assigned column to claim them.</p>
+        </div>
+        <button
+          onClick={() => setIsAddModalOpen(true)}
+          className="inline-flex items-center shrink-0 gap-2 px-4 py-2 border border-transparent text-sm font-medium rounded-lg shadow-sm text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-all"
+        >
+          <Plus className="w-4 h-4" />
+          Add Lead
+        </button>
       </div>
 
       <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-6 overflow-hidden min-h-[500px]">
@@ -201,6 +212,13 @@ export default function ResidentialKanban() {
           </div>
         </div>
       </div>
+
+      <AddLeadModal
+        isOpen={isAddModalOpen}
+        onClose={() => setIsAddModalOpen(false)}
+        onLeadAdded={() => fetchLeads()}
+        buildingType="Residential"
+      />
     </div>
   );
 }

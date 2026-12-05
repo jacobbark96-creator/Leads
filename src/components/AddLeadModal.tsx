@@ -23,9 +23,12 @@ interface AddLeadModalProps {
     other_contacts?: string | null;
     other_contact_numbers?: string | null;
   } | null;
+  // When set, new leads are created with this building_type (e.g. the
+  // Residential pool passes 'Residential' so the lead lands in the pool).
+  buildingType?: string;
 }
 
-export const AddLeadModal: React.FC<AddLeadModalProps> = ({ isOpen, onClose, onLeadAdded, isContractor = false, editData = null }) => {
+export const AddLeadModal: React.FC<AddLeadModalProps> = ({ isOpen, onClose, onLeadAdded, isContractor = false, editData = null, buildingType }) => {
   const router = useRouter();
   const { profile } = useAuthStore();
   const [loading, setLoading] = useState(false);
@@ -317,7 +320,8 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({ isOpen, onClose, onL
           status: status,
           lead_type: formData.lead_type,
           division_id: formData.division_id || null,
-          ...(isContractor ? {} : { is_in_pack: true })
+          ...(isContractor ? {} : { is_in_pack: true }),
+          ...(!isContractor && buildingType ? { building_type: buildingType } : {})
         };
 
         if (profile?.role === 'growth_manager' && !isContractor) {
@@ -431,6 +435,7 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({ isOpen, onClose, onL
         qualification_notes: parsed.qualification_notes || null,
         lead_type: formData.lead_type,
         division_id: formData.division_id || null,
+        ...(!isContractor && buildingType ? { building_type: buildingType } : {})
       };
 
       if (profile?.role === 'growth_manager') {

@@ -33,7 +33,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { name: 'Stats', path: '/admin-crm/stats', icon: BarChart2, id: 'admin-crm/stats' },
     { name: 'Lead Packs', path: '/admin-crm/lead-packs', icon: Database, id: 'admin-crm/lead-packs' },
     { name: 'Discount Codes', path: '/admin-crm/discounts', icon: Ticket, id: 'admin-crm/discounts' },
-    { name: 'Emails', path: '/admin-crm/emails', icon: Mail, id: 'admin-crm/emails' },
+    { name: 'Communications', path: '/admin-crm/emails', icon: Mail, id: 'admin-crm/emails' },
     { name: 'SEO Clients', path: '/admin-crm/seo-clients', icon: Globe, id: 'admin-crm/seo-clients', roles: ['super_admin', 'admin'] },
     { name: 'Numbers', path: '/admin-crm/numbers', icon: Phone, id: 'admin-crm/numbers', roles: ['super_admin', 'admin'] },
     { name: 'Sales Tracker', path: '/admin-crm/tracker', icon: TrendingUp, id: 'admin-crm/tracker', roles: ['super_admin'] },

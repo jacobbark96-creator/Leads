@@ -917,7 +917,7 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({ isOpen, onCl
                           { id: 'admin-crm/users', label: 'Users' },
                           { id: 'admin-crm/categories', label: 'Categories' },
                           { id: 'admin-crm/discounts', label: 'Discounts' },
-                          { id: 'admin-crm/emails', label: 'Emails' },
+                          { id: 'admin-crm/emails', label: 'Communications' },
                           { id: 'admin-crm/monitoring', label: 'Monitoring' }
                         ]
                       },

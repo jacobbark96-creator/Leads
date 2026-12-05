@@ -95,6 +95,7 @@ export async function POST(req: Request) {
       // Log the error to the database so we can see it in the UI and debug
       await supabase.from('sms_messages').insert([{
         user_id: userId, 
+        lead_id: leadId || null,
         contact_number: to, 
         direction: 'outbound',
         body: `[ERROR: ${result.error}] ${body}`, 
@@ -107,6 +108,7 @@ export async function POST(req: Request) {
 
     await supabase.from('sms_messages').insert([{
       user_id: userId, 
+      lead_id: leadId || null,
       contact_number: to, 
       direction: 'outbound',
       body: isWhatsApp && template ? `[Template: ${template}] ${body}` : body, 

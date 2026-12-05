@@ -84,6 +84,7 @@ export async function POST(req: Request) {
     
     await supabase.from('sms_messages').insert([{
       user_id: assignedUserId,
+      lead_id: (leads && leads.length > 0) ? leads[0].id : null,
       contact_number: fromNumber, 
       direction: 'inbound',
       body: body, 

@@ -24,7 +24,7 @@ BEGIN
   END IF;
 
   RETURN QUERY
-  SELECT l.id, l.name, l.user_id
+  SELECT l.id, l.name, l.assigned_to AS user_id
   FROM public.leads l
   WHERE l.phone ILIKE '%' || v_suffix || '%'
      OR l.secondary_phone ILIKE '%' || v_suffix || '%'

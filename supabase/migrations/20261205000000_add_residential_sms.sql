@@ -38,7 +38,7 @@ WHERE NOT EXISTS (SELECT 1 FROM public.sms_templates WHERE type = 'residential_w
 INSERT INTO public.system_settings (key, value) VALUES
   ('residential_autotext_enabled', 'true'),
   ('residential_sms_template_id', ''),
-  ('company_sms_number', '+447380308873')
+  ('company_sms_number', '+447429909621')
 ON CONFLICT (key) DO NOTHING;
 
 -- ---------------------------------------------------------------------------

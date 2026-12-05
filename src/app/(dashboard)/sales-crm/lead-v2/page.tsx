@@ -4305,26 +4305,38 @@ function LeadDetailsV2Content() {
                       <div className="flex-1 p-4 overflow-y-auto flex flex-col gap-4" ref={notesEndRef}>
                         {Array.isArray(notes) ? notes.map(note => {
                           const isCall = note.content.startsWith('📞');
-                          const isSMS = note.content.startsWith('✉️');
+                          const isSmsSent = note.content.startsWith('✉️ Sent SMS:');
+                          const isSmsReceived = note.content.startsWith('✉️ Received SMS:');
+                          const isSmsNote = isSmsSent || isSmsReceived;
+                          const isEmailNote = note.content.startsWith('✉️') && !isSmsNote;
                           const isTask = note.content.startsWith('📅');
-                          const isActivity = isCall || isSMS || isTask || note.author_name === 'System';
+                          const isActivity = isCall || isEmailNote || isSmsNote || isTask || note.author_name === 'System';
+                          const smsBody = isSmsNote ? note.content.replace(/^✉️ (?:Sent|Received) SMS:\s*/, '').trim() : '';
                           const hasMeaningfulSummary = !!note.ai_summary && !note.ai_summary.trim().toLowerCase().startsWith('no conversation');
                           const recordingState = getCallRecordingState(note);
                           let activityIcon = <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>;
                           let activityBg = "bg-purple-100 text-purple-600";
                           if (isCall) { activityIcon = <Phone className="w-3.5 h-3.5" />; activityBg = "bg-green-100 text-green-600"; }
-                          else if (isSMS) { activityIcon = <Mail className="w-3.5 h-3.5" />; activityBg = "bg-blue-100 text-blue-600"; }
+                          else if (isSmsNote) { activityIcon = <MessageSquare className="w-3.5 h-3.5" />; activityBg = "bg-blue-100 text-blue-600"; }
+                          else if (isEmailNote) { activityIcon = <Mail className="w-3.5 h-3.5" />; activityBg = "bg-blue-100 text-blue-600"; }
                           else if (isTask) { activityIcon = <Calendar className="w-3.5 h-3.5" />; activityBg = "bg-amber-100 text-amber-600"; }
                           return (
                             <React.Fragment key={note.id}>
                               {isActivity ? (
-                                <div className={`flex gap-3 ${isSMS ? 'cursor-pointer' : ''}`} onClick={() => isSMS && setSelectedNote(note)}>
+                                <div className={`flex gap-3 ${isEmailNote ? 'cursor-pointer' : ''}`} onClick={() => isEmailNote && setSelectedNote(note)}>
                                   <div className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${activityBg}`}>{activityIcon}</div>
                                   <div className="flex flex-col flex-1 min-w-0">
                                     <div className="flex items-center justify-between gap-2">
-                                      <span className="text-sm font-medium text-gray-900">{note.content.split('\n')[0]}</span>
-                                      {isSMS && <Eye className="w-3.5 h-3.5 text-gray-400" />}
+                                      <span className="text-sm font-medium text-gray-900">
+                                        {isSmsSent ? 'SMS sent' : isSmsReceived ? 'SMS received' : note.content.split('\n')[0]}
+                                      </span>
+                                      {isEmailNote && <Eye className="w-3.5 h-3.5 text-gray-400" />}
                                     </div>
+                                    {isSmsNote && smsBody && (
+                                      <div className={`mt-1 text-sm p-2.5 rounded-xl rounded-tl-none border whitespace-pre-wrap break-words ${isSmsSent ? 'bg-blue-50 border-blue-100 text-gray-700' : 'bg-white border-gray-200 text-gray-700'}`}>
+                                        {smsBody}
+                                      </div>
+                                    )}
                                     <div className="flex items-center gap-2 flex-wrap mt-0.5">
                                       <span className="text-[10px] text-gray-500">{formatNoteTimestamp(note.created_at)}</span>
                                       {recordingState && (

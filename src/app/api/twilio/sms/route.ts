@@ -24,12 +24,22 @@ export async function POST(req: Request) {
     const { data: users } = await supabase.from('users').select('id, twilio_number, name').not('twilio_number', 'is', null);
     const user = users?.find(u => u.twilio_number && u.twilio_number.replace(/[^\d]/g, '').endsWith(numberToMatch));
 
+    // Match the incoming number against leads.phone / secondary_phone.
+    // Phone numbers are normalized on write (see migration
+    // 20261206000001_normalize_phone_numbers.sql), so a simple suffix match is
+    // fast and reliable.
     const fromMatch = fromNumber.replace(/[^\d]/g, '').slice(-10);
     const exactMatch = `%${fromMatch}%`;
-    const { data: leads } = await supabase.from('leads')
+    const { data: leads, error: leadMatchError } = await supabase.from('leads')
       .select('id, name, user_id')
       .or(`phone.ilike.${exactMatch},secondary_phone.ilike.${exactMatch}`)
       .limit(1);
+    if (leadMatchError) {
+      console.error('[twilio/sms] lead match error:', leadMatchError);
+    }
+    if (!leads || leads.length === 0) {
+      console.error(`[twilio/sms] no lead matched from ${fromNumber}`);
+    }
       
     // If we matched a lead, assign the SMS to the lead's owner. Otherwise, fallback to the Twilio number match.
     const assignedUserId = (leads && leads.length > 0 && leads[0].user_id) ? leads[0].user_id : (user ? user.id : null);
@@ -113,6 +123,7 @@ export async function POST(req: Request) {
 
     return new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><Response></Response>`, { headers: { 'Content-Type': 'text/xml' } });
   } catch (error) {
+    console.error('[twilio/sms] unhandled error:', error);
     return new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><Response></Response>`, { headers: { 'Content-Type': 'text/xml' } });
   }
 }

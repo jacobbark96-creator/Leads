@@ -28,11 +28,14 @@ export async function POST(req: Request) {
     // Phone numbers are normalized on write (see migration
     // 20261206000001_normalize_phone_numbers.sql), so a simple suffix match is
     // fast and reliable.
+    // NOTE: In PostgREST `.or()` filters the `%` wildcard must be written as
+    // `%25` — otherwise it gets URL-decoded into the literal text (e.g. `%74`
+    // becomes `t`), and the pattern matches nothing.
     const fromMatch = fromNumber.replace(/[^\d]/g, '').slice(-10);
-    const exactMatch = `%${fromMatch}%`;
+    const pattern = `%25${fromMatch}%25`;
     const { data: leads, error: leadMatchError } = await supabase.from('leads')
       .select('id, name, user_id')
-      .or(`phone.ilike.${exactMatch},secondary_phone.ilike.${exactMatch}`)
+      .or(`phone.ilike.${pattern},secondary_phone.ilike.${pattern}`)
       .limit(1);
     if (leadMatchError) {
       console.error('[twilio/sms] lead match error:', leadMatchError);

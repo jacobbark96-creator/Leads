@@ -181,8 +181,10 @@ export async function GET(request: Request) {
       }
       
       const chunkPromises = chunks.flatMap(chunk => {
-        const leadOrQuery = chunk.map(num => `phone.ilike.%${num}%,secondary_phone.ilike.%${num}%`).join(',');
-        const contractorOrQuery = chunk.map(num => `phone.ilike.%${num}%,secondary_phone.ilike.%${num}%,other_contact_numbers.ilike.%${num}%`).join(',');
+        // NOTE: `%` wildcard must be `%25` inside `.or()` filters so it
+        // survives URL decoding (see twilio/sms route for details).
+        const leadOrQuery = chunk.map(num => `phone.ilike.%25${num}%25,secondary_phone.ilike.%25${num}%25`).join(',');
+        const contractorOrQuery = chunk.map(num => `phone.ilike.%25${num}%25,secondary_phone.ilike.%25${num}%25,other_contact_numbers.ilike.%25${num}%25`).join(',');
 
         return [
           supabaseAdmin.from('leads').select('id, name, company, phone, secondary_phone').or(leadOrQuery),

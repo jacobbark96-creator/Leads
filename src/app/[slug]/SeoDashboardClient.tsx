@@ -536,18 +536,21 @@ function Dashboard({
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-        {!hasData && !loadingData ? (
-          <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-12 text-center">
-            <div className="w-14 h-14 rounded-2xl bg-gray-50 flex items-center justify-center mx-auto mb-4">
-              <Activity className="w-6 h-6 text-gray-300" />
+        {!hasData && !loadingData && (
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-gray-50 flex items-center justify-center shrink-0">
+              <Activity className="w-4 h-4 text-gray-300" />
             </div>
-            <h2 className="text-base font-black text-gray-900 mb-1">Your dashboard is being set up</h2>
-            <p className="text-sm text-gray-500 max-w-sm mx-auto">
-              Data will appear here as soon as your analytics and ad accounts are connected. This page updates automatically.
-            </p>
+            <div className="min-w-0">
+              <div className="text-xs font-black text-gray-900">Your dashboard is being set up</div>
+              <div className="text-[11px] text-gray-500">
+                Live data will appear as soon as your analytics and ad accounts are connected. This page updates automatically.
+              </div>
+            </div>
           </div>
-        ) : (
-          <>
+        )}
+
+        <>
             {/* KPI grid */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
               {kpis.map((kpi) => (
@@ -760,8 +763,7 @@ function Dashboard({
 
             {/* Content / published-articles log */}
             <ContentLog content={data?.content || []} accent={accent} />
-          </>
-        )}
+        </>
 
         <p className="text-center text-[10px] font-bold text-gray-300 uppercase tracking-[0.2em] pt-2 pb-6">
           Powered by Openlead {updatedAt ? `· Updated ${updatedAt}` : ''}

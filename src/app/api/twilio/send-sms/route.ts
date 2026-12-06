@@ -117,6 +117,19 @@ export async function POST(req: Request) {
       delivery_status: result.status || 'sent'
     }]);
 
+    // Log the outbound message in the lead's interaction notes so it shows in Team Notes
+    if (leadId) {
+      const { error: noteError } = await supabase.from('lead_notes').insert([{
+        lead_id: leadId,
+        user_id: userId,
+        author_name: user?.name || 'System',
+        content: isWhatsApp ? `🟩 Sent WhatsApp: ${body}` : `✉️ Sent SMS: ${body}`,
+      }]);
+      if (noteError) {
+        console.error('[twilio/send-sms] failed to log lead note:', noteError);
+      }
+    }
+
     return NextResponse.json({ success: true, sid: result.sid });
   } catch (error: any) {
     console.error('Send SMS Error:', error);

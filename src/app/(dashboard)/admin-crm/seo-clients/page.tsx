@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import {
   Plus, Loader2, Link2, Copy, ExternalLink, Pencil, Trash2, KeyRound,
-  Database, X, Check, Globe, Users, FileText, Send,
+  Database, X, Check, Globe, Users, FileText, Send, Upload, ImageIcon,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -432,6 +432,27 @@ function ClientFormModal({
 }) {
   const isEdit = !!form.id;
   const set = (k: keyof typeof emptyForm, v: any) => setForm({ ...form, [k]: v });
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      setUploadingLogo(true);
+      const ext = file.name.split('.').pop() || 'png';
+      const path = `seo-logos/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+      const { error } = await supabase.storage.from('profile_photos').upload(path, file);
+      if (error) throw error;
+      const { data: { publicUrl } } = supabase.storage.from('profile_photos').getPublicUrl(path);
+      set('logo_url', publicUrl);
+      toast.success('Logo uploaded');
+    } catch (err: any) {
+      toast.error(err.message || 'Upload failed');
+    } finally {
+      setUploadingLogo(false);
+      e.target.value = '';
+    }
+  };
 
   return (
     <Overlay onClose={onClose}>
@@ -471,8 +492,24 @@ function ClientFormModal({
             <input value={form.website} onChange={(e) => set('website', e.target.value)} placeholder="https://..." className={inputCls} />
           </Field>
 
-          <Field label="Logo URL" hint="Optional — shown in the dashboard header">
-            <input value={form.logo_url} onChange={(e) => set('logo_url', e.target.value)} placeholder="https://..." className={inputCls} />
+          <Field label="Logo" hint="Upload an image, or paste a direct image URL (ending .png/.jpg/.svg). A Facebook/Google page link won't work.">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl border border-gray-200 bg-gray-50 flex items-center justify-center overflow-hidden shrink-0">
+                {form.logo_url ? (
+                  <img src={form.logo_url} alt="Logo preview" className="w-full h-full object-contain bg-white" />
+                ) : (
+                  <ImageIcon className="w-4 h-4 text-gray-300" />
+                )}
+              </div>
+              <div className="flex-1 min-w-0 flex gap-2">
+                <input value={form.logo_url} onChange={(e) => set('logo_url', e.target.value)} placeholder="https://..." className={inputCls} />
+                <label className="cursor-pointer shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-gray-600 border border-gray-200 hover:bg-gray-50">
+                  {uploadingLogo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                  Upload
+                  <input type="file" accept="image/*" className="hidden" onChange={handleLogoUpload} />
+                </label>
+              </div>
+            </div>
           </Field>
 
           <div className="grid grid-cols-2 gap-4">

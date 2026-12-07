@@ -56,27 +56,35 @@ export const UnifiedMessagesPanel = () => {
         .order('created_at', { ascending: false })
         .limit(100);
 
-      // 4. Fetch leads so SMS/WhatsApp conversations show the lead's name, not just the number
-      const leadsQuery = supabase.from('leads').select('id, name, phone, secondary_phone');
-
-      const [internalRes, smsRes, leadsRes] = await Promise.all([
+      const [internalRes, smsRes] = await Promise.all([
         internalQuery, 
-        smsQuery, 
-        leadsQuery
+        smsQuery
       ]);
 
-      // Lookup maps to resolve a conversation to a lead name, by lead id or by phone number
-      const leadsById = new Map<string, string>();
-      const leadsByPhone = new Map<string, string>();
-      (leadsRes.data || []).forEach((lead: any) => {
-        if (!lead?.name) return;
-        if (lead.id) leadsById.set(lead.id, lead.name);
-        [lead.phone, lead.secondary_phone].forEach((num: string | null) => {
-          if (!num) return;
-          const suffix = num.replace(/[^\d]/g, '').slice(-10);
-          if (suffix && !leadsByPhone.has(suffix)) leadsByPhone.set(suffix, lead.name);
-        });
-      });
+      // Resolve message contact numbers to names server-side. This hits the service
+      // role (bypassing RLS and the PostgREST 1000-row cap), so names show for every
+      // lead the rep has a thread with — not just the residential ones.
+      let smsNameMap: Record<string, string> = {};
+      const uniqueNumbers = Array.from(new Set(
+        (smsRes.data || [])
+          .map((m: any) => m.contact_number)
+          .filter(Boolean)
+      ));
+      if (uniqueNumbers.length > 0) {
+        try {
+          const res = await fetch('/api/contacts/resolve', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ numbers: uniqueNumbers })
+          });
+          if (res.ok) {
+            const json = await res.json();
+            if (json?.nameMap) smsNameMap = json.nameMap;
+          }
+        } catch (err) {
+          console.error('Error resolving message names:', err);
+        }
+      }
 
       const chatMap = new Map();
 
@@ -121,11 +129,9 @@ export const UnifiedMessagesPanel = () => {
           const chatId = msg.contact_number;
           const isWhatsApp = !!chatId && chatId.toLowerCase().startsWith('whatsapp:');
 
-          // Resolve the lead's name so the messaging box shows a name rather than just the number
-          const contactDigits = (chatId || '').replace(/[^\d]/g, '').slice(-10);
+          // Show the resolved lead/contact name, falling back to the raw number
           const chatName =
-            (msg.lead_id && leadsById.get(msg.lead_id)) ||
-            (contactDigits && leadsByPhone.get(contactDigits)) ||
+            smsNameMap[chatId] ||
             (chatId || '').replace(/^whatsapp:/i, '');
 
           if (!chatMap.has(chatId)) {

@@ -56,14 +56,27 @@ export const UnifiedMessagesPanel = () => {
         .order('created_at', { ascending: false })
         .limit(100);
 
-      // 4. Fetch clients to map SMS names if needed
-      const clientsQuery = supabase.from('clients').select('user_id, company_name');
+      // 4. Fetch leads so SMS/WhatsApp conversations show the lead's name, not just the number
+      const leadsQuery = supabase.from('leads').select('id, name, phone, secondary_phone');
 
-      const [internalRes, smsRes, clientsRes] = await Promise.all([
+      const [internalRes, smsRes, leadsRes] = await Promise.all([
         internalQuery, 
         smsQuery, 
-        clientsQuery
+        leadsQuery
       ]);
+
+      // Lookup maps to resolve a conversation to a lead name, by lead id or by phone number
+      const leadsById = new Map<string, string>();
+      const leadsByPhone = new Map<string, string>();
+      (leadsRes.data || []).forEach((lead: any) => {
+        if (!lead?.name) return;
+        if (lead.id) leadsById.set(lead.id, lead.name);
+        [lead.phone, lead.secondary_phone].forEach((num: string | null) => {
+          if (!num) return;
+          const suffix = num.replace(/[^\d]/g, '').slice(-10);
+          if (suffix && !leadsByPhone.has(suffix)) leadsByPhone.set(suffix, lead.name);
+        });
+      });
 
       const chatMap = new Map();
 
@@ -106,11 +119,15 @@ export const UnifiedMessagesPanel = () => {
       if (smsRes.data) {
         smsRes.data.forEach(msg => {
           const chatId = msg.contact_number;
-          
-          // Try to get name from clients or just use number
-          let chatName = chatId;
-          const isWhatsApp = chatId.toLowerCase().startsWith('whatsapp:');
-          
+          const isWhatsApp = !!chatId && chatId.toLowerCase().startsWith('whatsapp:');
+
+          // Resolve the lead's name so the messaging box shows a name rather than just the number
+          const contactDigits = (chatId || '').replace(/[^\d]/g, '').slice(-10);
+          const chatName =
+            (msg.lead_id && leadsById.get(msg.lead_id)) ||
+            (contactDigits && leadsByPhone.get(contactDigits)) ||
+            (chatId || '').replace(/^whatsapp:/i, '');
+
           if (!chatMap.has(chatId)) {
             chatMap.set(chatId, {
               id: chatId,

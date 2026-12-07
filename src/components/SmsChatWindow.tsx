@@ -122,6 +122,9 @@ export const SmsChatWindow = ({
   };
 
   const isWhatsAppMessage = contactNumber.toLowerCase().startsWith('whatsapp:');
+  const displayNumber = contactNumber.replace(/^whatsapp:/i, '');
+  // True when we couldn't resolve a lead name and are showing the raw number as the title
+  const nameIsNumber = contactName.replace(/^whatsapp:/i, '') === displayNumber;
 
   return (
     <div className="flex flex-col h-full bg-[#0b141a]">
@@ -143,7 +146,11 @@ export const SmsChatWindow = ({
               </a>
             )}
           </div>
-          <p className="text-[10px] sm:text-xs text-[#8696a0]">{isWhatsAppMessage ? 'WhatsApp' : 'SMS Message'}</p>
+          <p className="text-[10px] sm:text-xs text-[#8696a0] truncate">
+            {nameIsNumber
+              ? (isWhatsAppMessage ? 'WhatsApp' : 'SMS Message')
+              : `${isWhatsAppMessage ? 'WhatsApp' : 'SMS'} · ${displayNumber}`}
+          </p>
         </div>
       </div>
 

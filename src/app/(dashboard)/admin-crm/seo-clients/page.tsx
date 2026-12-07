@@ -108,6 +108,33 @@ export default function SeoClientsPage() {
     load();
   }, [load]);
 
+  // Handle the redirect back from the Google OAuth consent screen.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const g = params.get('google');
+    if (!g) return;
+
+    const missing = params.get('missing');
+    if (g === 'connected') {
+      if (missing) {
+        toast(`Google connected — no data found for: ${missing.replace(/,/g, ', ')}`, { icon: '⚠️' });
+      } else {
+        toast.success('Google connected — data will sync shortly');
+      }
+      load();
+    } else if (g === 'denied') {
+      toast.error('Google connection cancelled');
+    } else {
+      toast.error(`Google connection failed (${g})`);
+    }
+
+    params.delete('google');
+    params.delete('missing');
+    const qs = params.toString();
+    window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : ''));
+  }, [load]);
+
   const openCreate = () => {
     setForm({ ...emptyForm });
     setFormOpen(true);
@@ -622,6 +649,7 @@ function IntegrationsModal({
         </div>
 
         <div className="p-6 space-y-3">
+          <ConnectGoogleButton clientId={client.id} authHeaders={authHeaders} />
           {PROVIDERS.map((p) => (
             <ProviderRow
               key={p.key}
@@ -643,6 +671,51 @@ function IntegrationsModal({
         </div>
       </div>
     </Overlay>
+  );
+}
+
+function ConnectGoogleButton({
+  clientId, authHeaders,
+}: {
+  clientId: string;
+  authHeaders: () => Promise<Record<string, string>>;
+}) {
+  const [busy, setBusy] = useState(false);
+
+  const connect = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch('/api/seo/oauth/google/start', {
+        method: 'POST',
+        headers: await authHeaders(),
+        body: JSON.stringify({ seo_client_id: clientId }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to start connection');
+      window.location.href = json.url;
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to start Google connection');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-blue-100 bg-blue-50/50">
+      <div className="min-w-0">
+        <div className="text-xs font-bold text-gray-900">Google Analytics 4 + Search Console</div>
+        <div className="text-[10px] text-gray-500 leading-snug">
+          Connect once — traffic, clicks and keyword rankings then refresh automatically each day.
+        </div>
+      </div>
+      <button
+        onClick={connect}
+        disabled={busy}
+        className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 bg-blue-600 text-white rounded-lg text-[11px] font-bold hover:bg-blue-700 disabled:opacity-50"
+      >
+        {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Link2 className="w-3.5 h-3.5" />}
+        Connect
+      </button>
+    </div>
   );
 }
 

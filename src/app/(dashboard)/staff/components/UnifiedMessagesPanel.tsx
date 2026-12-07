@@ -17,6 +17,8 @@ export const UnifiedMessagesPanel = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedChat, setSelectedChat] = useState<any | null>(null);
   const fetchTimeoutRef = useRef<any>(null);
+  // Cache of contact number -> resolved display name, so we only resolve new numbers once
+  const nameCache = useRef<Record<string, string>>({});
 
   useEffect(() => {
     if (!profile) return;
@@ -60,31 +62,6 @@ export const UnifiedMessagesPanel = () => {
         internalQuery, 
         smsQuery
       ]);
-
-      // Resolve message contact numbers to names server-side. This hits the service
-      // role (bypassing RLS and the PostgREST 1000-row cap), so names show for every
-      // lead the rep has a thread with — not just the residential ones.
-      let smsNameMap: Record<string, string> = {};
-      const uniqueNumbers = Array.from(new Set(
-        (smsRes.data || [])
-          .map((m: any) => m.contact_number)
-          .filter(Boolean)
-      ));
-      if (uniqueNumbers.length > 0) {
-        try {
-          const res = await fetch('/api/contacts/resolve', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ numbers: uniqueNumbers })
-          });
-          if (res.ok) {
-            const json = await res.json();
-            if (json?.nameMap) smsNameMap = json.nameMap;
-          }
-        } catch (err) {
-          console.error('Error resolving message names:', err);
-        }
-      }
 
       const chatMap = new Map();
 
@@ -131,7 +108,7 @@ export const UnifiedMessagesPanel = () => {
 
           // Show the resolved lead/contact name, falling back to the raw number
           const chatName =
-            smsNameMap[chatId] ||
+            nameCache.current[chatId] ||
             (chatId || '').replace(/^whatsapp:/i, '');
 
           if (!chatMap.has(chatId)) {
@@ -157,6 +134,37 @@ export const UnifiedMessagesPanel = () => {
       );
       
       setConversations(sortedConversations);
+
+      // Resolve any contact numbers we haven't named yet, then patch the list in
+      // place. This runs *after* the list is shown so it never blocks rendering,
+      // and only unresolved numbers are requested (they're cached once found).
+      const uniqueNumbers = Array.from(new Set(
+        (smsRes.data || [])
+          .map((m: any) => m.contact_number)
+          .filter(Boolean)
+      )) as string[];
+      const missingNumbers = uniqueNumbers.filter(num => !nameCache.current[num]);
+      if (missingNumbers.length > 0) {
+        try {
+          const res = await fetch('/api/contacts/resolve', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ numbers: missingNumbers })
+          });
+          if (res.ok) {
+            const json = await res.json();
+            const nameMap: Record<string, string> = json?.nameMap || {};
+            Object.assign(nameCache.current, nameMap);
+            if (Object.keys(nameMap).length > 0) {
+              setConversations(prev =>
+                prev.map(c => (nameMap[c.id] ? { ...c, name: nameMap[c.id] } : c))
+              );
+            }
+          }
+        } catch (err) {
+          console.error('Error resolving message names:', err);
+        }
+      }
     };
 
     const debouncedFetchConversations = () => {

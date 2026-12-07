@@ -27,9 +27,9 @@ export async function POST(req: Request) {
 
     const isValidName = (name?: string | null) => name && typeof name === 'string' && !name.toLowerCase().includes('unknown');
 
-    // For each number, resolve the name via the find_lead_by_phone RPC for leads,
-    // and a direct contractors query for contractors.
-    for (const originalNum of numbersToProcess) {
+    // Resolve a single number via the find_lead_by_phone RPC for leads, then a
+    // direct contractors query for contractors.
+    const resolveOne = async (originalNum: string): Promise<string | null> => {
       const cleanNum = String(originalNum).replace(/[^\d]/g, '').slice(-10);
 
       // Try leads via RPC (bypasses PostgREST ilike encoding bug)
@@ -39,10 +39,7 @@ export async function POST(req: Request) {
       if (lead && lead.length > 0) {
         const l = lead[0];
         const name = isValidName(l.name) ? l.name : l.company;
-        if (isValidName(name)) {
-          nameMap[originalNum] = name;
-          continue;
-        }
+        if (isValidName(name)) return name as string;
       }
 
       // Try contractors via direct column match (phones are now normalized, so
@@ -56,9 +53,21 @@ export async function POST(req: Request) {
       if (contractor && contractor.length > 0) {
         const c = contractor[0];
         const name = isValidName(c.contact_name) ? c.contact_name : c.company_name;
-        if (isValidName(name)) {
-          nameMap[originalNum] = name;
-        }
+        if (isValidName(name)) return name as string;
+      }
+
+      return null;
+    };
+
+    // Process in parallel chunks so large inboxes don't resolve one-by-one.
+    const CHUNK_SIZE = 10;
+    for (let i = 0; i < numbersToProcess.length; i += CHUNK_SIZE) {
+      const chunk = numbersToProcess.slice(i, i + CHUNK_SIZE);
+      const results = await Promise.all(
+        chunk.map(async (num) => [num, await resolveOne(num)] as const)
+      );
+      for (const [num, name] of results) {
+        if (name) nameMap[num] = name;
       }
     }
 

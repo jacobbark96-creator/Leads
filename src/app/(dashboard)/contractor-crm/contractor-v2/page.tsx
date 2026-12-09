@@ -345,6 +345,10 @@ function ContractorDetailsV2Content() {
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const wasInCallRef = useRef(false);
 
+  // Tracks which contractor the in-flight fetches belong to so late responses
+  // for a previous contractor can never overwrite what is on screen.
+  const activeContractorIdRef = useRef<string | null>(null);
+
   const createFlagIcon = (color: string) => {
     if (typeof window === 'undefined' || !window.google) return null;
     return {
@@ -431,6 +435,9 @@ function ContractorDetailsV2Content() {
 
   useEffect(() => {
     if (id) {
+      // Never show the previous contractor's timeline on a newly selected contractor.
+      setNotes([]);
+
       fetchContractorAndNotes();
       fetchStaffUsers();
       fetchTasks();
@@ -455,7 +462,7 @@ function ContractorDetailsV2Content() {
             const updatedNote = payload.new as ContractorNote;
             setNotes(prev => prev.map(n => n.id === updatedNote.id ? updatedNote : n));
           } else if (payload.eventType === 'DELETE') {
-            setNotes(prev => prev.filter(n => n.id === payload.old.id));
+            setNotes(prev => prev.filter(n => n.id !== payload.old.id));
           }
         })
         .subscribe();
@@ -567,6 +574,9 @@ function ContractorDetailsV2Content() {
 
   const fetchContractorAndNotes = async () => {
     if (!id) return;
+    const targetId = id;
+    activeContractorIdRef.current = targetId;
+    const isStale = () => activeContractorIdRef.current !== targetId;
     try {
       setLoading(true);
       
@@ -653,6 +663,7 @@ function ContractorDetailsV2Content() {
         }
       }
 
+      if (isStale()) return;
       setContractor({ ...contractorData });
 
       // Extract other contacts if stored in JSON or similar (depends on DB structure)
@@ -681,7 +692,7 @@ function ContractorDetailsV2Content() {
         .select('*')
         .eq('contractor_id', id)
         .order('created_at', { ascending: false });
-      if (filesData) setFiles(filesData);
+      if (filesData && !isStale()) setFiles(filesData);
 
       const { data: notesData, error: notesError } = await supabase
         .from('contractor_notes')
@@ -690,6 +701,7 @@ function ContractorDetailsV2Content() {
         .order('created_at', { ascending: true });
         
       if (notesError) throw notesError;
+      if (isStale()) return;
       setNotes(notesData || []);
       
       // Fetch leads for the map
@@ -706,12 +718,12 @@ function ContractorDetailsV2Content() {
       }
 
       const { data: leadsData } = await leadsQuery.limit(200);
-      setMapLeads(leadsData || []);
+      if (!isStale()) setMapLeads(leadsData || []);
       
     } catch (error: any) {
-      toast.error('Failed to load contractor details: ' + error.message);
+      if (!isStale()) toast.error('Failed to load contractor details: ' + error.message);
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   };
 

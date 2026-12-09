@@ -478,6 +478,10 @@ function LeadDetailsV2Content() {
   const goToNextLeadRef = useRef<() => void>(() => {});
   const handlePackDispositionRef = useRef<(d: string) => void>(() => {});
 
+  // Tracks which lead the in-flight fetches belong to so late responses for a
+  // previous lead can never overwrite the lead currently on screen.
+  const activeLeadIdRef = useRef<string | null>(null);
+
   const [tasks, setTasks] = useState<any[]>([]);
   const [otherContacts, setOtherContacts] = useState<any[]>([]);
   const [availableGrants, setAvailableGrants] = useState<any[]>([]);
@@ -982,6 +986,9 @@ function LeadDetailsV2Content() {
     fetchPartners();
 
     if (id) {
+      // Never show the previous lead's timeline on a newly selected lead.
+      setNotes([]);
+
       fetchLeadAndNotes();
       fetchStaffUsers();
       fetchTasks();
@@ -1006,7 +1013,7 @@ function LeadDetailsV2Content() {
             const updatedNote = payload.new as LeadNote;
             setNotes(prev => prev.map(n => n.id === updatedNote.id ? updatedNote : n));
           } else if (payload.eventType === 'DELETE') {
-            setNotes(prev => Array.isArray(prev) ? prev.filter(n => n.id === payload.old.id) : prev);
+            setNotes(prev => Array.isArray(prev) ? prev.filter(n => n.id !== payload.old.id) : prev);
           }
         })
         .subscribe();
@@ -1134,6 +1141,9 @@ function LeadDetailsV2Content() {
 
   const fetchLeadAndNotes = async () => {
     if (!id) return;
+    const targetId = id;
+    activeLeadIdRef.current = targetId;
+    const isStale = () => activeLeadIdRef.current !== targetId;
     try {
       setLoading(true);
       
@@ -1160,6 +1170,7 @@ function LeadDetailsV2Content() {
         
       if (leadError) throw leadError;
       if (!leadData) throw new Error('Lead not found or you do not have permission to view it.');
+      if (isStale()) return;
       setLead(leadData);
 
       // Fetch lead purchase data if it exists
@@ -1191,6 +1202,7 @@ function LeadDetailsV2Content() {
       }
 
       // Check if this is a Business Development lead by status
+      if (isStale()) return;
       setIsBdLead(!!leadData.bd_pipeline_status);
 
       // Extract other contacts if stored in JSON or similar (depends on DB structure)
@@ -1244,7 +1256,7 @@ function LeadDetailsV2Content() {
             .order('created_at', { ascending: false })
             .order('id', { ascending: false })
             .limit(1)
-            .then(({ data }) => setNextLeadId(data && data.length > 0 ? data[0].id : null));
+            .then(({ data }) => setNextLeadId(!isStale() && data && data.length > 0 ? data[0].id : null));
 
           // Prev Lead Query
           let prevQuery = supabase.from('leads').select('id, last_dialed_at, created_at').eq('is_in_pack', false);
@@ -1266,7 +1278,7 @@ function LeadDetailsV2Content() {
             .order('created_at', { ascending: true })
             .order('id', { ascending: true })
             .limit(1)
-            .then(({ data }) => setPrevLeadId(data && data.length > 0 ? data[0].id : null));
+            .then(({ data }) => setPrevLeadId(!isStale() && data && data.length > 0 ? data[0].id : null));
 
           await Promise.all([nextPromise, prevPromise]);
         };
@@ -1284,7 +1296,7 @@ function LeadDetailsV2Content() {
         .eq('lead_id', id)
         .order('created_at', { ascending: true })
         .then(({ data, error }) => {
-          if (!error && data) setNotes(data);
+          if (!error && data && !isStale()) setNotes(data);
         });
 
       // Fetch top 5 active grants asynchronously
@@ -1298,9 +1310,9 @@ function LeadDetailsV2Content() {
         });
       
     } catch (error: any) {
-      toast.error('Failed to load lead details: ' + error.message);
+      if (!isStale()) toast.error('Failed to load lead details: ' + error.message);
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   };
 

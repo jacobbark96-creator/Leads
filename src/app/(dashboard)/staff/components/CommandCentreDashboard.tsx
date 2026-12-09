@@ -11,6 +11,59 @@ import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import { formatDistanceToNow } from 'date-fns';
 
+// Statuses that mean a lead has progressed past raw intake.
+const QUALIFIED_STATUSES = ['qualified', 'marketplace', 'sold', 'awaiting_sales'];
+// Statuses that mean a lead was rejected / dead-ended.
+const NEGATIVE_STATUSES = ['dnc', 'not viable', 'failed', 'dead'];
+const DEFAULT_REP_TARGET = 4;
+
+function pct(numerator: number, denominator: number) {
+  if (!denominator) return '0%';
+  return `${((numerator / denominator) * 100).toFixed(1)}%`;
+}
+
+function getDateRange(filter: string) {
+  const now = new Date();
+  const startOfToday = new Date(now);
+  startOfToday.setHours(0, 0, 0, 0);
+
+  if (filter === 'Yesterday') {
+    const start = new Date(startOfToday);
+    start.setDate(start.getDate() - 1);
+    return { start, end: new Date(startOfToday), days: 1, monitoring: 'week' };
+  }
+  if (filter === 'Last 7 days') {
+    const start = new Date(startOfToday);
+    start.setDate(start.getDate() - 6);
+    return { start, end: now, days: 7, monitoring: 'week' };
+  }
+  if (filter === 'Last 30 days') {
+    const start = new Date(startOfToday);
+    start.setDate(start.getDate() - 29);
+    return { start, end: now, days: 30, monitoring: 'month' };
+  }
+  return { start: startOfToday, end: now, days: 1, monitoring: 'today' };
+}
+
+// Paginated read so aggregates are exact even when the range exceeds PostgREST's 1000-row cap.
+async function fetchAllLeads(startISO: string, endISO: string, columns: string) {
+  const pageSize = 1000;
+  const rows: any[] = [];
+  for (let from = 0; from < 20000; from += pageSize) {
+    const { data, error } = await supabase
+      .from('leads')
+      .select(columns)
+      .gte('created_at', startISO)
+      .lte('created_at', endISO)
+      .order('created_at', { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (error) break;
+    rows.push(...(data || []));
+    if (!data || data.length < pageSize) break;
+  }
+  return rows;
+}
+
 function LightLiveFeed() {
   const [events, setEvents] = useState<any[]>([]);
 
@@ -147,7 +200,9 @@ export function CommandCentreDashboard() {
   const [dateFilter, setDateFilter] = useState('Today');
   const [showDateFilter, setShowDateFilter] = useState(false);
   const [realLeadsToday, setRealLeadsToday] = useState(0);
-  const [realTarget, setRealTarget] = useState<number | null>(null);
+  const [realProjected, setRealProjected] = useState(0);
+  const [dailyTargetBase, setDailyTargetBase] = useState(0);
+  const [rangeDays, setRangeDays] = useState(1);
   const [sdrData, setSdrData] = useState<any[]>([]);
   const [channelData, setChannelData] = useState<any[]>([]);
   const [forecastData, setForecastData] = useState<any[]>([]);
@@ -155,151 +210,188 @@ export function CommandCentreDashboard() {
   const [qualityData, setQualityData] = useState<any>({});
   const [alertsData, setAlertsData] = useState<any[]>([]);
   const [acquisitionBreakdown, setAcquisitionBreakdown] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     async function fetchRealData() {
-      const startOfDay = new Date();
-      startOfDay.setHours(0,0,0,0);
-      
+      const { start, end, days, monitoring } = getDateRange(dateFilter);
+      const startISO = start.toISOString();
+      const endISO = end.toISOString();
+      const prevStartISO = new Date(start.getTime() - days * 86400000).toISOString();
+      const now = new Date();
+      const todayStr = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString().split('T')[0];
+
       try {
-        // Fetch Leads Today
-        const { count: leadsCount } = await supabase
-          .from('leads')
-          .select('*', { count: 'exact', head: true })
-          .gte('created_at', startOfDay.toISOString());
-          
-        const leadsToday = leadsCount || 0;
-        setRealLeadsToday(leadsToday);
+        const { data: { session } } = await supabase.auth.getSession();
 
-        // Fetch Target
-        const { data: targetData } = await supabase
-          .from('daily_targets')
-          .select('target')
-          .eq('target_date', startOfDay.toISOString().split('T')[0])
-          .single();
-          
-        const dailyTarget = targetData?.target || 40;
-        setRealTarget(dailyTarget);
+        const [targetRes, sourceRes, leads, prevLeads, activitiesRes, repsRes, sdrTargetRes, purchasesRes, monitoringRes] = await Promise.all([
+          supabase.from('daily_targets').select('target_leads').eq('target_date', todayStr).maybeSingle(),
+          supabase.from('lead_acquisition_sources').select('name, daily_target, status, active'),
+          fetchAllLeads(startISO, endISO, 'id, lead_source, status, is_marketed'),
+          fetchAllLeads(prevStartISO, startISO, 'lead_source'),
+          supabase.from('activities').select('user_id, activity_type, lead_id').gte('created_at', startISO).lte('created_at', endISO),
+          supabase.from('users').select('id, name, sales_target').eq('role', 'rep'),
+          supabase.from('sdr_targets').select('sdr_id, target_leads').eq('target_date', todayStr),
+          supabase.from('lead_purchases').select('price_paid').in('status', ['new', 'sat', 'won', 'sold']).gte('purchased_at', startISO).lte('purchased_at', endISO),
+          fetch(`/api/twilio/monitoring?dateRange=${monitoring}`, {
+            headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}
+          }).then(r => (r.ok ? r.json() : null)).catch(() => null),
+        ]);
 
-        // Fetch SDR Performance
-        const { data: reps } = await supabase.from('users').select('id, name, email').eq('role', 'rep');
-        const { data: activities } = await supabase.from('activities').select('user_id, activity_type').gte('created_at', startOfDay.toISOString());
-        
-        let sdrStats: any[] = [];
-        let totalCalls = 0;
-        let totalQualified = 0;
-        let totalMarketed = 0;
-        let totalSold = 0;
+        // 1. Daily target — driven by the DB, not hardcoded.
+        const activeSourceTarget = (sourceRes.data || [])
+          .filter((s: any) => s.active !== false && (s.status ? s.status === 'active' : true))
+          .reduce((sum: number, s: any) => sum + (Number(s.daily_target) || 0), 0);
+        const baseTarget = Number(targetRes.data?.target_leads) || activeSourceTarget || 40;
+        setDailyTargetBase(baseTarget);
+        setRangeDays(days);
 
-        if (activities) {
-          totalCalls = activities.filter(a => a.activity_type === 'call_made').length;
-          totalQualified = activities.filter(a => a.activity_type === 'qualified').length;
-          totalMarketed = activities.filter(a => a.activity_type === 'marketed').length;
-          totalSold = activities.filter(a => a.activity_type === 'sold').length;
+        // 2. Leads generated in range.
+        const generated = leads.length;
+        setRealLeadsToday(generated);
+
+        // 3. Projection — only meaningful for a live day; extrapolated from elapsed time.
+        let projected = generated;
+        if (days === 1 && monitoring === 'today') {
+          const hoursElapsed = (now.getTime() - start.getTime()) / 3600000;
+          if (hoursElapsed >= 2) {
+            projected = Math.round(generated * Math.min(24 / hoursElapsed, 4));
+          }
         }
+        setRealProjected(projected);
 
-        if (reps && activities) {
-          sdrStats = reps.map(rep => {
-            const repActs = activities.filter(a => a.user_id === rep.id);
-            const calls = repActs.filter(a => a.activity_type === 'call_made').length;
-            const qualified = repActs.filter(a => a.activity_type === 'qualified').length;
-            const leads = qualified;
-            const repTarget = 4;
-            
-            let status = 'Needs attention';
-            if (leads >= repTarget) status = 'Excellent';
-            else if (leads >= repTarget * 0.75) status = 'On track';
-            else if (leads >= repTarget * 0.5) status = 'Behind';
+        // 4. Channel performance — real per-source counts, conversion, quality and trend.
+        const sourceKey = (l: any) => (l.lead_source && String(l.lead_source).trim()) ? String(l.lead_source).trim() : 'Other';
+        const currentBySource = new Map<string, any[]>();
+        leads.forEach((l: any) => {
+          const k = sourceKey(l);
+          if (!currentBySource.has(k)) currentBySource.set(k, []);
+          currentBySource.get(k)!.push(l);
+        });
+        const prevBySource = new Map<string, number>();
+        prevLeads.forEach((l: any) => {
+          const k = sourceKey(l);
+          prevBySource.set(k, (prevBySource.get(k) || 0) + 1);
+        });
+        const sourceTargetMap = new Map<string, number>();
+        (sourceRes.data || []).forEach((s: any) => {
+          if (s.name) sourceTargetMap.set(String(s.name).toLowerCase(), Number(s.daily_target) || 0);
+        });
 
-            return {
-              name: rep.name.split(' ')[0],
-              leads, target: repTarget, calls,
-              conversations: Math.floor(calls * 0.15),
-              qualified,
-              conversion: calls > 0 ? ((leads / calls) * 100).toFixed(1) + '%' : '0%',
-              status
-            };
-          }).sort((a, b) => b.leads - a.leads).slice(0, 4);
-          setSdrData(sdrStats);
-        }
+        const channelRows = Array.from(currentBySource.entries()).map(([channel, rows]) => {
+          const total = rows.length;
+          const qualified = rows.filter((l: any) => QUALIFIED_STATUSES.includes((l.status || '').toLowerCase())).length;
+          const sellable = rows.filter((l: any) => ['marketplace', 'sold'].includes((l.status || '').toLowerCase())).length;
+          const prevCount = prevBySource.get(channel) || 0;
+          const perDayTarget = sourceTargetMap.get(channel.toLowerCase()) || 0;
+          return {
+            channel,
+            leads: total,
+            target: perDayTarget ? perDayTarget * days : '—',
+            conversion: pct(qualified, total),
+            cpl: '—',
+            quality: pct(sellable, total),
+            trend: total > prevCount ? 'up' : total < prevCount ? 'down' : 'flat',
+          };
+        }).sort((a, b) => b.leads - a.leads);
+        setChannelData(channelRows);
 
-        // Fetch Channels
-        const { data: leads } = await supabase.from('leads').select('lead_source, status, created_at').gte('created_at', startOfDay.toISOString());
-        let formattedChannels: any[] = [];
-        if (leads) {
-          const sourcesMap: Record<string, number> = {};
-          leads.forEach(l => {
-            const s = l.lead_source || 'Other';
-            sourcesMap[s] = (sourcesMap[s] || 0) + 1;
-          });
-          formattedChannels = Object.entries(sourcesMap).map(([channel, count]) => ({
-            channel, leads: count, target: 10, conversion: '5.0%', cost: '£0', cpl: '£0', quality: '90%', trend: 'up'
-          })).sort((a, b) => b.leads - a.leads);
-          setChannelData(formattedChannels.length > 0 ? formattedChannels : [
-            { channel: 'Outbound SDRs', leads: leadsToday, target: 10, conversion: '0%', cost: '£0', cpl: '£0', quality: '0%', trend: 'up' }
-          ]);
-        }
+        const colors = ['bg-blue-500', 'bg-emerald-500', 'bg-purple-500', 'bg-amber-500', 'bg-pink-500'];
+        const breakdown = channelRows.slice(0, 5).map((c, i) => ({ name: c.channel, leads: c.leads, color: colors[i % colors.length] }));
+        setAcquisitionBreakdown(breakdown.length ? breakdown : [{ name: 'No leads', leads: 0, color: 'bg-gray-300' }]);
 
-        // Generate Forecast (last 7 days of leads)
-        const last7Days = Array.from({length: 7}, (_, i) => {
-          const d = new Date();
+        // 5. Activities in range.
+        const acts = activitiesRes.data || [];
+        const qualActs = acts.filter((a: any) => a.activity_type === 'qualified');
+        const marketedActs = acts.filter((a: any) => a.activity_type === 'marketed');
+        const soldActs = acts.filter((a: any) => a.activity_type === 'sold');
+
+        // 6. Twilio monitoring — real dials & connected calls, filtered to the selected range.
+        const monitoringReps: any[] = monitoringRes?.representatives || [];
+        const inRange = (t: string) => {
+          const d = new Date(t).getTime();
+          return d >= start.getTime() && d <= end.getTime();
+        };
+        let totalDials = 0;
+        const repCallStats = new Map<string, { calls: number; conversations: number }>();
+        monitoringReps.forEach((rep: any) => {
+          const logs = (rep.logs || []).filter((l: any) => l.time && inRange(l.time));
+          const conversations = logs.filter((l: any) => Number(l.duration) > 0).length;
+          totalDials += logs.length;
+          repCallStats.set(rep.id, { calls: logs.length, conversations });
+        });
+
+        // 7. SDR production — real dials, connected calls, qualified leads and per-rep target.
+        const sdrTargetMap = new Map<string, number>();
+        (sdrTargetRes.data || []).forEach((r: any) => {
+          if (r.sdr_id) sdrTargetMap.set(r.sdr_id, Number(r.target_leads) || 0);
+        });
+        const repStats = (repsRes.data || []).map((rep: any) => {
+          const calls = repCallStats.get(rep.id)?.calls || 0;
+          const conversations = repCallStats.get(rep.id)?.conversations || 0;
+          const qualified = qualActs.filter((a: any) => a.user_id === rep.id).length;
+          const leads = qualified;
+          const target = sdrTargetMap.get(rep.id) || (Number(rep.sales_target) > 0 ? Number(rep.sales_target) : DEFAULT_REP_TARGET);
+          let status = 'Needs attention';
+          if (leads >= target) status = 'Excellent';
+          else if (leads >= target * 0.75) status = 'On track';
+          else if (leads >= target * 0.5) status = 'Behind';
+          return {
+            name: (rep.name || 'Rep').split(' ')[0],
+            leads, target, calls, conversations, qualified,
+            conversion: pct(leads, calls),
+            status,
+          };
+        }).sort((a: any, b: any) => b.leads - a.leads);
+        setSdrData(repStats.slice(0, 4));
+
+        // 8. Funnel — real dials from Twilio, activity counts for the rest.
+        setFunnelData([
+          { stage: 'Calls', value: String(totalDials), rate: null },
+          { stage: 'Qualified', value: String(qualActs.length), rate: totalDials ? `${pct(qualActs.length, totalDials)} qual` : '—' },
+          { stage: 'Marketed', value: String(marketedActs.length), rate: qualActs.length ? `${pct(marketedActs.length, qualActs.length)} opp` : '—' },
+          { stage: 'Sold', value: String(soldActs.length), rate: marketedActs.length ? `${pct(soldActs.length, marketedActs.length)} win` : '—' },
+        ]);
+
+        // 9. Lead quality — real status-based rates and average sale value.
+        const qualifiedLeads = leads.filter((l: any) => QUALIFIED_STATUSES.includes((l.status || '').toLowerCase())).length;
+        const soldLeads = leads.filter((l: any) => (l.status || '').toLowerCase() === 'sold').length;
+        const negativeLeads = leads.filter((l: any) => NEGATIVE_STATUSES.includes((l.status || '').toLowerCase())).length;
+        const purchases = purchasesRes.data || [];
+        const avgValue = purchases.length
+          ? `£${Math.round(purchases.reduce((s: number, p: any) => s + (Number(p.price_paid) || 0), 0) / purchases.length).toLocaleString()}`
+          : '—';
+        setQualityData({
+          qualified: pct(qualifiedLeads, generated),
+          sold: pct(soldLeads, generated),
+          dnc: pct(negativeLeads, generated),
+          avgValue,
+        });
+
+        // 10. 7-day forecast — always the trailing 7 days.
+        const startOfToday = new Date(now);
+        startOfToday.setHours(0, 0, 0, 0);
+        const from7 = new Date(startOfToday);
+        from7.setDate(from7.getDate() - 6);
+        const last7 = await fetchAllLeads(from7.toISOString(), now.toISOString(), 'created_at');
+        const last7Days = Array.from({ length: 7 }, (_, i) => {
+          const d = new Date(startOfToday);
           d.setDate(d.getDate() - (6 - i));
           return d.toISOString().split('T')[0];
         });
-        const { data: weekLeads } = await supabase
-          .from('leads')
-          .select('created_at')
-          .gte('created_at', last7Days[0]);
+        setForecastData(last7Days.map(dateStr => ({
+          day: new Date(dateStr).toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase(),
+          leads: last7.filter((l: any) => String(l.created_at).startsWith(dateStr)).length,
+          target: baseTarget,
+        })));
 
-        const forecast = last7Days.map(dateStr => {
-          const dayDate = new Date(dateStr);
-          const dayName = dayDate.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase();
-          const count = (weekLeads || []).filter(l => l.created_at.startsWith(dateStr)).length;
-          return { day: dayName, leads: count, target: dailyTarget };
-        });
-        setForecastData(forecast);
-
-        // Generate Funnel
-        setFunnelData([
-          { stage: 'Calls', value: totalCalls.toString(), rate: null },
-          { stage: 'Qualified', value: totalQualified.toString(), rate: totalCalls ? `${((totalQualified/totalCalls)*100).toFixed(1)}% qual` : '0%' },
-          { stage: 'Marketed', value: totalMarketed.toString(), rate: totalQualified ? `${((totalMarketed/totalQualified)*100).toFixed(1)}% opp` : '0%' },
-          { stage: 'Sold', value: totalSold.toString(), rate: totalMarketed ? `${((totalSold/totalMarketed)*100).toFixed(1)}% win` : '0%' },
-        ]);
-
-        // Quality Metrics
-        const acceptedCount = (leads || []).filter(l => l.status === 'Accepted' || l.status === 'Sold').length;
-        const rejectedCount = (leads || []).filter(l => l.status === 'Rejected').length;
-        
-        setQualityData({
-          avgScore: 'N/A', 
-          qualified: leadsToday ? `${((totalQualified/leadsToday)*100).toFixed(1)}%` : '0%',
-          duplicate: '0%', 
-          rejected: leadsToday ? `${((rejectedCount/leadsToday)*100).toFixed(1)}%` : '0%',
-          accepted: leadsToday ? `${((acceptedCount/leadsToday)*100).toFixed(1)}%` : '0%',
-          avgValue: '£0',
-        });
-
-        // Acquisition Breakdown
-        const breakdown = formattedChannels.length > 0 ? formattedChannels.map((c, i) => {
-          const colors = ['bg-blue-500', 'bg-emerald-500', 'bg-purple-500', 'bg-amber-500', 'bg-pink-500'];
-          return {
-            name: c.channel,
-            leads: c.leads,
-            color: colors[i % colors.length]
-          };
-        }) : [{ name: 'None', leads: 0, color: 'bg-gray-300' }];
-        setAcquisitionBreakdown(breakdown);
-
-        // Alerts
-        const newAlerts = [];
-        if (leadsToday < dailyTarget * 0.5) {
-          newAlerts.push({ message: 'Lead production is behind target today.', type: 'danger', action: 'Investigate' });
+        // 11. Alerts — derived from the real numbers above.
+        const newAlerts: any[] = [];
+        const periodTarget = baseTarget * days;
+        if (generated < periodTarget * 0.5) {
+          newAlerts.push({ message: `Lead production is behind target (${generated}/${periodTarget} generated).`, type: 'danger', action: 'Investigate' });
         }
-        const underperformingSDRs = sdrStats.filter(s => s.status === 'Behind');
-        underperformingSDRs.forEach(s => {
-          newAlerts.push({ message: `${s.name} is behind their target.`, type: 'warning', action: 'View rep' });
+        repStats.filter((r: any) => r.status === 'Behind' || r.status === 'Needs attention').slice(0, 4).forEach((r: any) => {
+          newAlerts.push({ message: `${r.name} is behind their target (${r.leads}/${r.target}).`, type: 'warning', action: 'View rep' });
         });
         if (newAlerts.length === 0) {
           newAlerts.push({ message: 'All systems operational. Targets on track.', type: 'success', action: 'View details' });
@@ -307,19 +399,20 @@ export function CommandCentreDashboard() {
         setAlertsData(newAlerts);
 
       } catch (e) {
-        console.error("Error fetching dashboard data", e);
-      } finally {
-        setLoading(false);
+        console.error('Error fetching command centre data', e);
       }
     }
-    fetchRealData();
-  }, []);
 
-  const target = realTarget || 40;
+    fetchRealData();
+    const interval = setInterval(fetchRealData, 60000);
+    return () => clearInterval(interval);
+  }, [dateFilter]);
+
+  const target = dailyTargetBase * rangeDays;
   const generated = realLeadsToday;
-  const projected = Math.round(generated * 1.5); 
+  const projected = realProjected;
   const remaining = Math.max(0, target - generated);
-  
+
   const heroData = {
     target,
     generated,
@@ -327,9 +420,10 @@ export function CommandCentreDashboard() {
     remaining,
     status: projected >= target ? 'On track' : 'Behind target',
   };
-  
-  const progressPercentage = (heroData.generated / heroData.target) * 100;
-  const projectedPercentage = (heroData.projected / heroData.target) * 100;
+
+  const progressPercentage = target ? (generated / target) * 100 : 0;
+  const projectedPercentage = target ? (projected / target) * 100 : 0;
+  const isProjectionLive = dateFilter === 'Today';
 
   return (
     <div className="space-y-3 pb-10 w-full animate-in fade-in duration-500 max-w-[1600px] mx-auto">
@@ -380,7 +474,9 @@ export function CommandCentreDashboard() {
         <div className="p-3 sm:p-4">
           <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 mb-4">
             <div>
-              <h2 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-0.5">Today's Lead Production</h2>
+              <h2 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-0.5">
+                {dateFilter === 'Today' ? "Today's Lead Production" : `${dateFilter} Lead Production`}
+              </h2>
               <div className="flex items-baseline gap-2">
                 <span className="text-3xl font-black text-gray-900 tracking-tighter">{heroData.generated}</span>
                 <span className="text-xs font-bold text-gray-500">/ {heroData.target} target</span>
@@ -428,7 +524,7 @@ export function CommandCentreDashboard() {
                 {heroData.status === 'On track' ? <CheckCircle2 className="w-3 h-3 mr-1" /> : <AlertCircle className="w-3 h-3 mr-1" />}
                 {heroData.status}
               </span>
-              <span className="text-[10px] text-gray-500 font-medium">Based on current pace</span>
+              <span className="text-[10px] text-gray-500 font-medium">{isProjectionLive ? 'Based on current pace' : 'Period to date'}</span>
             </div>
             <span className="text-[10px] font-bold text-gray-500">Projected: {heroData.projected}</span>
           </div>
@@ -447,11 +543,11 @@ export function CommandCentreDashboard() {
               <div className="flex gap-3 text-[10px]">
                 <div className="flex flex-col items-end">
                   <span className="font-bold text-gray-500 uppercase">Weekly Target</span>
-                  <span className="font-black text-gray-900">{heroData.target * 7}</span>
+                  <span className="font-black text-gray-900">{dailyTargetBase * 7}</span>
                 </div>
                 <div className="flex flex-col items-end">
-                  <span className="font-bold text-gray-500 uppercase">Projected</span>
-                  <span className="font-black text-blue-600">{heroData.projected * 7}</span>
+                  <span className="font-bold text-gray-500 uppercase">7-Day Total</span>
+                  <span className="font-black text-blue-600">{forecastData.reduce((sum, d) => sum + d.leads, 0)}</span>
                 </div>
               </div>
             </div>
@@ -514,19 +610,25 @@ export function CommandCentreDashboard() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-50">
-                  {channelData.map((row, i) => (
-                    <tr key={i} className="hover:bg-gray-50 transition-colors text-[10px]">
-                      <td className="px-3 py-2 font-bold text-gray-900">{row.channel}</td>
-                      <td className="px-3 py-2 font-black text-blue-600">{row.leads}</td>
-                      <td className="px-3 py-2 font-medium text-gray-500">{row.target}</td>
-                      <td className="px-3 py-2 font-medium text-gray-700">{row.conversion}</td>
-                      <td className="px-3 py-2 font-medium text-gray-700">{row.cpl}</td>
-                      <td className="px-3 py-2 font-bold text-gray-900">{row.quality}</td>
-                      <td className="px-3 py-2 text-center">
-                        {row.trend === 'up' ? <ArrowUpRight className="w-3 h-3 text-green-500 mx-auto" /> : <ArrowRight className="w-3 h-3 text-gray-400 mx-auto" />}
-                      </td>
+                  {channelData.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-3 py-4 text-center text-[10px] text-gray-500">No leads in this period</td>
                     </tr>
-                  ))}
+                  ) : (
+                    channelData.map((row, i) => (
+                      <tr key={i} className="hover:bg-gray-50 transition-colors text-[10px]">
+                        <td className="px-3 py-2 font-bold text-gray-900">{row.channel}</td>
+                        <td className="px-3 py-2 font-black text-blue-600">{row.leads}</td>
+                        <td className="px-3 py-2 font-medium text-gray-500">{row.target}</td>
+                        <td className="px-3 py-2 font-medium text-gray-700">{row.conversion}</td>
+                        <td className="px-3 py-2 font-medium text-gray-700">{row.cpl}</td>
+                        <td className="px-3 py-2 font-bold text-gray-900">{row.quality}</td>
+                        <td className="px-3 py-2 text-center">
+                          {row.trend === 'up' ? <ArrowUpRight className="w-3 h-3 text-green-500 mx-auto" /> : row.trend === 'down' ? <ArrowUpRight className="w-3 h-3 text-red-500 mx-auto rotate-180" /> : <ArrowRight className="w-3 h-3 text-gray-400 mx-auto" />}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -542,7 +644,7 @@ export function CommandCentreDashboard() {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-gray-100">
               {sdrData.length === 0 ? (
-                <div className="col-span-full p-4 text-center text-xs text-gray-500">No SDR data for today</div>
+                <div className="col-span-full p-4 text-center text-xs text-gray-500">No SDR data for this period</div>
               ) : (
                 sdrData.map((sdr, i) => (
                   <div key={i} className="p-3 hover:bg-gray-50 transition-colors cursor-pointer group">
@@ -647,20 +749,20 @@ export function CommandCentreDashboard() {
             
             <div className="grid grid-cols-2 gap-2">
               <div className="bg-gray-50 p-2 rounded-lg border border-gray-100">
-                <p className="text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-0.5">Avg Score</p>
-                <p className="text-sm font-black text-gray-900">{qualityData.avgScore}</p>
-              </div>
-              <div className="bg-gray-50 p-2 rounded-lg border border-gray-100">
                 <p className="text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-0.5">Qualified Rate</p>
                 <p className="text-sm font-black text-gray-900">{qualityData.qualified}</p>
               </div>
               <div className="bg-gray-50 p-2 rounded-lg border border-gray-100">
-                <p className="text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-0.5">Accepted</p>
-                <p className="text-sm font-black text-gray-900">{qualityData.accepted}</p>
+                <p className="text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-0.5">Sold Rate</p>
+                <p className="text-sm font-black text-gray-900">{qualityData.sold}</p>
               </div>
               <div className="bg-gray-50 p-2 rounded-lg border border-gray-100">
-                <p className="text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-0.5">Rejected Rate</p>
-                <p className="text-sm font-black text-red-600">{qualityData.rejected}</p>
+                <p className="text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-0.5">DNC Rate</p>
+                <p className="text-sm font-black text-red-600">{qualityData.dnc}</p>
+              </div>
+              <div className="bg-gray-50 p-2 rounded-lg border border-gray-100">
+                <p className="text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-0.5">Avg Value</p>
+                <p className="text-sm font-black text-gray-900">{qualityData.avgValue}</p>
               </div>
             </div>
           </div>

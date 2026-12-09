@@ -266,7 +266,7 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({ isOpen, onClose, onL
           other_contacts: formData.other_contacts || null,
           other_contact_numbers: formData.other_contact_numbers || null,
           lead_type: formData.lead_type,
-          division_id: formData.division_id || null,
+          ...(isContractor ? {} : { division_id: formData.division_id || null }),
         };
 
         if (profile?.role === 'growth_manager' && !isContractor) {
@@ -319,7 +319,7 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({ isOpen, onClose, onL
           other_contact_numbers: formData.other_contact_numbers || null,
           status: status,
           lead_type: formData.lead_type,
-          division_id: formData.division_id || null,
+          ...(isContractor ? {} : { division_id: formData.division_id || null }),
           ...(isContractor ? {} : { is_in_pack: true }),
           ...(!isContractor && buildingType ? { building_type: buildingType } : {})
         };

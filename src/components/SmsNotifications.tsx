@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Mail, X, Send, User, Check, CheckCheck } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuthStore } from '../store/authStore';
+import { resolveContractorName } from '@/lib/resolveContractorName';
 import toast from 'react-hot-toast';
 
 export function SmsNotifications() {
@@ -58,8 +59,8 @@ export function SmsNotifications() {
               const { data: leads } = await supabase.from('leads').select('name, company').or(`phone.ilike.${fuzzyNum},secondary_phone.ilike.${fuzzyNum}`).limit(1);
               if (leads && leads.length > 0 && (isValidName(leads[0].name) || isValidName(leads[0].company))) resolvedName = isValidName(leads[0].name) ? leads[0].name : leads[0].company;
               else {
-                const { data: clients } = await supabase.from('contractors').select('company_name, contact_name').or(`phone.ilike.${fuzzyNum},secondary_phone.ilike.${fuzzyNum},other_contact_numbers.ilike.${fuzzyNum}`).limit(1);
-                if (clients && clients.length > 0 && (isValidName(clients[0].company_name) || isValidName(clients[0].contact_name))) resolvedName = isValidName(clients[0].company_name) ? clients[0].company_name : clients[0].contact_name;
+                const name = await resolveContractorName(supabase, fuzzyNum);
+                if (name) resolvedName = name;
               }
             }
 

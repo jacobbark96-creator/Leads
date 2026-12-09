@@ -9,6 +9,7 @@ import toast from 'react-hot-toast';
 import { MessageSquare, Phone, PhoneOff, Mic, MicOff, Volume2, Hash, Settings, Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { DialerContext } from '@/contexts/DialerContext';
 import { InternalChat } from './InternalChat';
+import { resolveContractorName } from '@/lib/resolveContractorName';
 
 export const DialerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { profile } = useAuthStore();
@@ -318,16 +319,12 @@ export const DialerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   const [
                     { data: leads }, 
                     { data: leadsSec }, 
-                    { data: clients }, 
-                    { data: clientsSec },
-                    { data: clientsOther }, 
+                    contractorName,
                     { data: users }
                   ] = await Promise.all([
                     supabase.from('leads').select('name, company').ilike('phone', fuzzyNum).limit(1),
                     supabase.from('leads').select('name, company').ilike('secondary_phone', fuzzyNum).limit(1),
-                    supabase.from('contractors').select('company_name, contact_name').ilike('phone', fuzzyNum).limit(1),
-                    supabase.from('contractors').select('company_name, contact_name').ilike('secondary_phone', fuzzyNum).limit(1),
-                    supabase.from('contractors').select('company_name, contact_name').ilike('other_contact_numbers', fuzzyNum).limit(1),
+                    resolveContractorName(supabase, fuzzyNum),
                     supabase.from('users').select('name').ilike('twilio_number', fuzzyNum).limit(1)
                   ]);
 
@@ -335,9 +332,7 @@ export const DialerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
                   if (leads?.[0] && (isValidName(leads[0].name) || isValidName(leads[0].company))) resolvedName = isValidName(leads[0].name) ? leads[0].name : leads[0].company;
                   else if (leadsSec?.[0] && (isValidName(leadsSec[0].name) || isValidName(leadsSec[0].company))) resolvedName = isValidName(leadsSec[0].name) ? leadsSec[0].name : leadsSec[0].company;
-                  else if (clients?.[0] && (isValidName(clients[0].company_name) || isValidName(clients[0].contact_name))) resolvedName = isValidName(clients[0].company_name) ? clients[0].company_name : clients[0].contact_name;
-                  else if (clientsSec?.[0] && (isValidName(clientsSec[0].company_name) || isValidName(clientsSec[0].contact_name))) resolvedName = isValidName(clientsSec[0].company_name) ? clientsSec[0].company_name : clientsSec[0].contact_name;
-                  else if (clientsOther?.[0] && (isValidName(clientsOther[0].company_name) || isValidName(clientsOther[0].contact_name))) resolvedName = isValidName(clientsOther[0].company_name) ? clientsOther[0].company_name : clientsOther[0].contact_name;
+                  else if (contractorName) resolvedName = contractorName;
                   else if (users?.[0] && isValidName(users[0].name)) resolvedName = users[0].name;
                   
                   setCurrentNumber(`${resolvedName} (${fromNum})`);

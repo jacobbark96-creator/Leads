@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { resolveContractorName } from '@/lib/resolveContractorName';
 
 export const runtime = 'edge';
 
@@ -44,17 +45,9 @@ export async function POST(req: Request) {
 
       // Try contractors via direct column match (phones are now normalized, so
       // a simple suffix match on the normalized column works without ilike).
-      const { data: contractor } = await supabase
-        .from('contractors')
-        .select('contact_name, company_name')
-        .or(`phone.ilike.%25${cleanNum}%25,secondary_phone.ilike.%25${cleanNum}%25,other_contact_numbers.ilike.%25${cleanNum}%25`)
-        .limit(1);
-
-      if (contractor && contractor.length > 0) {
-        const c = contractor[0];
-        const name = isValidName(c.contact_name) ? c.contact_name : c.company_name;
-        if (isValidName(name)) return name as string;
-      }
+      // Prefers active (non-offboarded) contractors over stale profiles.
+      const name = await resolveContractorName(supabase, `%25${cleanNum}%25`);
+      if (name) return name;
 
       return null;
     };

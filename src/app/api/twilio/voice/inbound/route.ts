@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { resolveContractorName } from '@/lib/resolveContractorName';
 
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
@@ -33,21 +34,17 @@ export async function POST(req: Request) {
       const cleanFrom = fromRaw.replace(/[^\d]/g, '').slice(-10);
       if (cleanFrom.length >= 7) {
         const fuzzyNum = `%${cleanFrom.split('').join('%')}%`;
-        const [{ data: leads }, { data: leadsSecondary }, { data: contractors }, { data: contractorsSecondary }, { data: contractorsOther }] = await Promise.all([
+        const [{ data: leads }, { data: leadsSecondary }, contractorName] = await Promise.all([
           supabase.from('leads').select('name, company').ilike('phone', fuzzyNum).limit(1),
           supabase.from('leads').select('name, company').ilike('secondary_phone', fuzzyNum).limit(1),
-          supabase.from('contractors').select('contact_name, company_name').ilike('phone', fuzzyNum).limit(1),
-          supabase.from('contractors').select('contact_name, company_name').ilike('secondary_phone', fuzzyNum).limit(1),
-          supabase.from('contractors').select('contact_name, company_name').ilike('other_contact_numbers', fuzzyNum).limit(1)
+          resolveContractorName(supabase, fuzzyNum),
         ]);
 
         const isValidName = (name?: string | null) => name && !name.toLowerCase().includes('unknown');
 
         if (leads?.[0] && (isValidName(leads[0].company) || isValidName(leads[0].name))) callerName = isValidName(leads[0].company) ? leads[0].company : leads[0].name;
         else if (leadsSecondary?.[0] && (isValidName(leadsSecondary[0].company) || isValidName(leadsSecondary[0].name))) callerName = isValidName(leadsSecondary[0].company) ? leadsSecondary[0].company : leadsSecondary[0].name;
-        else if (contractors?.[0] && (isValidName(contractors[0].company_name) || isValidName(contractors[0].contact_name))) callerName = isValidName(contractors[0].company_name) ? contractors[0].company_name : contractors[0].contact_name;
-        else if (contractorsSecondary?.[0] && (isValidName(contractorsSecondary[0].company_name) || isValidName(contractorsSecondary[0].contact_name))) callerName = isValidName(contractorsSecondary[0].company_name) ? contractorsSecondary[0].company_name : contractorsSecondary[0].contact_name;
-        else if (contractorsOther?.[0] && (isValidName(contractorsOther[0].company_name) || isValidName(contractorsOther[0].contact_name))) callerName = isValidName(contractorsOther[0].company_name) ? contractorsOther[0].company_name : contractorsOther[0].contact_name;
+        else if (contractorName) callerName = contractorName;
       }
     }
 

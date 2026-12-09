@@ -505,6 +505,35 @@ function LeadDetailsV2Content() {
   const [isEnrichingCompany, setIsEnrichingCompany] = useState(false);
   const [isCalculatingRoof, setIsCalculatingRoof] = useState(false);
   const [isGeocoding, setIsGeocoding] = useState(false);
+
+  // The dashboard is designed against a 1920px-wide canvas at 67% zoom (the old
+  // hardcoded values). Rather than fixing the zoom, derive it from the viewport
+  // and recalculate on resize so the one-screen layout stays intact on any
+  // monitor instead of overflowing/clipping on smaller screens.
+  const [viewportScale, setViewportScale] = useState<{ zoom: number; height: string }>({
+    zoom: 0.67,
+    height: '149.25vh',
+  });
+
+  useEffect(() => {
+    const apply = () => {
+      const width = window.innerWidth;
+      if (width < 768) {
+        setViewportScale({ zoom: 1, height: 'auto' });
+        return;
+      }
+      const scale = Math.min(Math.max((width / 1920) * 0.67, 0.4), 1);
+      // height compensates for the zoom so the layout still fills exactly one screen.
+      setViewportScale({ zoom: scale, height: `${(100 / scale).toFixed(2)}vh` });
+    };
+    apply();
+    window.addEventListener('resize', apply);
+    window.addEventListener('orientationchange', apply);
+    return () => {
+      window.removeEventListener('resize', apply);
+      window.removeEventListener('orientationchange', apply);
+    };
+  }, []);
   
   const attemptGeocode = async (targetLead: Lead) => {
     if (!targetLead.location || (targetLead.latitude && targetLead.longitude) || isGeocoding) return;
@@ -1148,7 +1177,7 @@ function LeadDetailsV2Content() {
       setLoading(true);
       
       // Join with companies, buildings, and contacts for the full enriched view
-      const { data: leadData, error: leadError } = await supabase
+      const leadQuery = supabase
         .from('leads')
         .select(`
           *,
@@ -1167,43 +1196,68 @@ function LeadDetailsV2Content() {
         `)
         .eq('id', id)
         .maybeSingle();
-        
-      if (leadError) throw leadError;
-      if (!leadData) throw new Error('Lead not found or you do not have permission to view it.');
-      if (isStale()) return;
-      setLead(leadData);
 
-      // Fetch lead purchase data if it exists
-      const { data: purchaseData } = await supabase
+      // Everything that only depends on the lead id is loaded at the same time.
+      // Awaiting these one after another was the main reason the page felt slow:
+      // notes and files only started loading after three sequential round-trips.
+      const purchaseQuery = supabase
         .from('lead_purchases')
         .select('*')
         .eq('lead_id', id)
         .order('purchased_at', { ascending: false })
         .limit(1)
         .maybeSingle();
-      
-      if (purchaseData) {
-        setLeadPurchase(purchaseData);
-      } else {
-        setLeadPurchase(null);
+
+      const filesQuery = supabase
+        .from('files')
+        .select('*')
+        .eq('lead_id', id)
+        .order('created_at', { ascending: false });
+
+      const notesQuery = supabase
+        .from('lead_notes')
+        .select('*')
+        .eq('lead_id', id)
+        .order('created_at', { ascending: true });
+
+      const grantsQuery = supabase
+        .from('government_grants')
+        .select('*')
+        .order('updated_at', { ascending: false })
+        .limit(5);
+
+      const [leadRes, purchaseRes, filesRes, notesRes, grantsRes] = await Promise.all([
+        leadQuery, purchaseQuery, filesQuery, notesQuery, grantsQuery,
+      ]);
+
+      if (leadRes.error) throw leadRes.error;
+      const leadData = leadRes.data;
+      if (!leadData) throw new Error('Lead not found or you do not have permission to view it.');
+      if (isStale()) return;
+      setLead(leadData);
+
+      // These were all fetched in parallel above — publish the results now.
+      if (!isStale()) {
+        setLeadPurchase(purchaseRes.data || null);
+        if (filesRes.data) setFiles(filesRes.data);
+        if (!notesRes.error && notesRes.data) setNotes(notesRes.data);
+        if (!grantsRes.error && grantsRes.data) setAvailableGrants(grantsRes.data);
+        setIsBdLead(!!leadData.bd_pipeline_status);
       }
 
-      // Resolve the installer that purchased the lead (Lead Owner)
-      const ownerClientId = purchaseData?.client_id || leadData.client_id;
+      // Resolve the installer that purchased the lead (Lead Owner). Depends on
+      // the purchase result, so it runs after the batch above.
+      const ownerClientId = purchaseRes.data?.client_id || leadData.client_id;
       if (ownerClientId) {
         const { data: ownerData } = await supabase
           .from('clients')
           .select('company_name, contact_name')
           .eq('id', ownerClientId)
           .maybeSingle();
-        setLeadOwner(ownerData || null);
-      } else {
+        if (!isStale()) setLeadOwner(ownerData || null);
+      } else if (!isStale()) {
         setLeadOwner(null);
       }
-
-      // Check if this is a Business Development lead by status
-      if (isStale()) return;
-      setIsBdLead(!!leadData.bd_pipeline_status);
 
       // Extract other contacts if stored in JSON or similar (depends on DB structure)
       // For now we assume they might be in a separate table or json field.
@@ -1224,16 +1278,6 @@ function LeadDetailsV2Content() {
         }
       }
       setOtherContacts(parsedContacts);
-
-      // Fetch files asynchronously
-      supabase
-        .from('files')
-        .select('*')
-        .eq('lead_id', id)
-        .order('created_at', { ascending: false })
-        .then(({ data }) => {
-          if (data) setFiles(data);
-        });
 
       if (!packId) {
         const fetchNextPrev = async () => {
@@ -1288,26 +1332,6 @@ function LeadDetailsV2Content() {
         setNextLeadId(null);
         setPrevLeadId(null);
       }
-
-      // Fetch notes asynchronously
-      supabase
-        .from('lead_notes')
-        .select('*')
-        .eq('lead_id', id)
-        .order('created_at', { ascending: true })
-        .then(({ data, error }) => {
-          if (!error && data && !isStale()) setNotes(data);
-        });
-
-      // Fetch top 5 active grants asynchronously
-      supabase
-        .from('government_grants')
-        .select('*')
-        .order('updated_at', { ascending: false })
-        .limit(5)
-        .then(({ data, error }) => {
-          if (!error && data) setAvailableGrants(data);
-        });
       
     } catch (error: any) {
       if (!isStale()) toast.error('Failed to load lead details: ' + error.message);
@@ -2746,7 +2770,7 @@ function LeadDetailsV2Content() {
   const isResidential = lead.building_type === 'Residential';
 
   return (
-    <div className="min-h-screen bg-[#f5f7fb] font-sans text-[#111827] flex flex-col md:overflow-hidden" style={{ zoom: typeof window !== 'undefined' && window.innerWidth < 768 ? 1 : 0.67, height: typeof window !== 'undefined' && window.innerWidth < 768 ? 'auto' : '149.25vh' }}>
+    <div className="min-h-screen bg-[#f5f7fb] font-sans text-[#111827] flex flex-col md:overflow-hidden" style={{ zoom: viewportScale.zoom, height: viewportScale.height }}>
       {/* PACK TOP BAR */}
       {packId && packInfo && (
         <div className="h-auto md:h-20 bg-[#111827] text-white flex flex-col md:flex-row items-center justify-between px-4 md:px-8 py-4 md:py-0 flex-shrink-0 z-50 gap-4">

@@ -22,27 +22,57 @@ function pct(numerator: number, denominator: number) {
   return `${((numerator / denominator) * 100).toFixed(1)}%`;
 }
 
+// The business runs on UK time, so every "day" boundary must be Europe/London
+// midnight — not the viewer's browser timezone, which would pull in the wrong
+// hours (and inflate the daily figures).
+const UK_TZ = 'Europe/London';
+
+function tzOffsetMs(date: Date, timeZone: string): number {
+  const dtf = new Intl.DateTimeFormat('en-US', {
+    timeZone, hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+  const p: Record<string, string> = {};
+  for (const part of dtf.formatToParts(date)) if (part.type !== 'literal') p[part.type] = part.value;
+  const asUTC = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute), Number(p.second));
+  return asUTC - date.getTime();
+}
+
+// The instant of 00:00 for a given Y/M/D in the target timezone.
+function zonedDayStart(y: number, m: number, d: number): Date {
+  const guess = Date.UTC(y, m - 1, d, 0, 0, 0);
+  return new Date(guess - tzOffsetMs(new Date(guess), UK_TZ));
+}
+
+// UK calendar date (Y/M/D) currently showing on the wall clock.
+function ukYmd(date: Date): [number, number, number] {
+  const dtf = new Intl.DateTimeFormat('en-CA', { timeZone: UK_TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const [y, m, d] = dtf.format(date).split('-').map(Number);
+  return [y, m, d];
+}
+
+// UK midnight `offsetDays` ago as an absolute instant.
+function ukDayStart(offsetDays = 0, from = new Date()): Date {
+  const [y, m, d] = ukYmd(from);
+  const t = new Date(Date.UTC(y, m - 1, d - offsetDays));
+  return zonedDayStart(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
+}
+
 function getDateRange(filter: string) {
   const now = new Date();
-  const startOfToday = new Date(now);
-  startOfToday.setHours(0, 0, 0, 0);
+  const todayStart = ukDayStart(0, now);
 
   if (filter === 'Yesterday') {
-    const start = new Date(startOfToday);
-    start.setDate(start.getDate() - 1);
-    return { start, end: new Date(startOfToday), days: 1, monitoring: 'week' };
+    return { start: ukDayStart(1, now), end: todayStart, days: 1, monitoring: 'week' };
   }
   if (filter === 'Last 7 days') {
-    const start = new Date(startOfToday);
-    start.setDate(start.getDate() - 6);
-    return { start, end: now, days: 7, monitoring: 'week' };
+    return { start: ukDayStart(6, now), end: now, days: 7, monitoring: 'week' };
   }
   if (filter === 'Last 30 days') {
-    const start = new Date(startOfToday);
-    start.setDate(start.getDate() - 29);
-    return { start, end: now, days: 30, monitoring: 'month' };
+    return { start: ukDayStart(29, now), end: now, days: 30, monitoring: 'month' };
   }
-  return { start: startOfToday, end: now, days: 1, monitoring: 'today' };
+  return { start: todayStart, end: now, days: 1, monitoring: 'today' };
 }
 
 // Paginated read so aggregates are exact even when the range exceeds PostgREST's 1000-row cap.
@@ -199,9 +229,11 @@ function LightLiveFeed() {
 export function CommandCentreDashboard() {
   const [dateFilter, setDateFilter] = useState('Today');
   const [showDateFilter, setShowDateFilter] = useState(false);
-  const [realLeadsToday, setRealLeadsToday] = useState(0);
+  const [realQualifiedToday, setRealQualifiedToday] = useState(0);
   const [realProjected, setRealProjected] = useState(0);
+  const [realGenerated, setRealGenerated] = useState(0);
   const [dailyTargetBase, setDailyTargetBase] = useState(0);
+  const [qualifiedTargetBase, setQualifiedTargetBase] = useState(0);
   const [rangeDays, setRangeDays] = useState(1);
   const [sdrData, setSdrData] = useState<any[]>([]);
   const [channelData, setChannelData] = useState<any[]>([]);
@@ -218,7 +250,8 @@ export function CommandCentreDashboard() {
       const endISO = end.toISOString();
       const prevStartISO = new Date(start.getTime() - days * 86400000).toISOString();
       const now = new Date();
-      const todayStr = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString().split('T')[0];
+      const [ukYear, ukMonth, ukDay] = ukYmd(now);
+      const todayStr = `${ukYear}-${String(ukMonth).padStart(2, '0')}-${String(ukDay).padStart(2, '0')}`;
 
       try {
         const { data: { session } } = await supabase.auth.getSession();
@@ -245,19 +278,12 @@ export function CommandCentreDashboard() {
         setDailyTargetBase(baseTarget);
         setRangeDays(days);
 
-        // 2. Leads generated in range.
+        // 2. Leads acquired in range (used by the channel, quality and forecast panels).
         const generated = leads.length;
-        setRealLeadsToday(generated);
+        setRealGenerated(generated);
 
-        // 3. Projection — only meaningful for a live day; extrapolated from elapsed time.
-        let projected = generated;
-        if (days === 1 && monitoring === 'today') {
-          const hoursElapsed = (now.getTime() - start.getTime()) / 3600000;
-          if (hoursElapsed >= 2) {
-            projected = Math.round(generated * Math.min(24 / hoursElapsed, 4));
-          }
-        }
-        setRealProjected(projected);
+        // 3. The headline metric (qualified leads) and its projection are computed
+        // below, once the range's activities have been loaded.
 
         // 4. Channel performance — real per-source counts, conversion, quality and trend.
         const sourceKey = (l: any) => (l.lead_source && String(l.lead_source).trim()) ? String(l.lead_source).trim() : 'Other';
@@ -305,6 +331,13 @@ export function CommandCentreDashboard() {
         const marketedActs = acts.filter((a: any) => a.activity_type === 'marketed');
         const soldActs = acts.filter((a: any) => a.activity_type === 'sold');
 
+        // Each stage transition writes two activity rows (the labelled entry plus a
+        // "status changed" audit row), so count unique leads, never raw rows.
+        const distinctLeadCount = (rows: any[]) => new Set(rows.map((a: any) => a.lead_id).filter(Boolean)).size;
+        const qualifiedCount = distinctLeadCount(qualActs);
+        const marketedCount = distinctLeadCount(marketedActs);
+        const soldCount = distinctLeadCount(soldActs);
+
         // 6. Twilio monitoring — real dials & connected calls, filtered to the selected range.
         const monitoringReps: any[] = monitoringRes?.representatives || [];
         const inRange = (t: string) => {
@@ -320,6 +353,25 @@ export function CommandCentreDashboard() {
           repCallStats.set(rep.id, { calls: logs.length, conversations });
         });
 
+        // 6b. Headline metric — qualified leads, plus its projection and target.
+        setRealQualifiedToday(qualifiedCount);
+        let projectedQualified = qualifiedCount;
+        if (days === 1 && monitoring === 'today') {
+          const hoursElapsed = (now.getTime() - start.getTime()) / 3600000;
+          if (hoursElapsed >= 2) {
+            projectedQualified = Math.round(qualifiedCount * Math.min(24 / hoursElapsed, 4));
+          }
+        }
+        setRealProjected(projectedQualified);
+
+        // Qualified target: one rep's target (default 4) per rep who actually dialled in the period.
+        const activeDialers = new Set<string>();
+        monitoringReps.forEach((rep: any) => {
+          if ((rep.logs || []).some((l: any) => l.time && inRange(l.time))) activeDialers.add(rep.id);
+        });
+        const qualTargetBase = DEFAULT_REP_TARGET * Math.max(activeDialers.size, 1);
+        setQualifiedTargetBase(qualTargetBase);
+
         // 7. SDR production — real dials, connected calls, qualified leads and per-rep target.
         const sdrTargetMap = new Map<string, number>();
         (sdrTargetRes.data || []).forEach((r: any) => {
@@ -328,7 +380,7 @@ export function CommandCentreDashboard() {
         const repStats = (repsRes.data || []).map((rep: any) => {
           const calls = repCallStats.get(rep.id)?.calls || 0;
           const conversations = repCallStats.get(rep.id)?.conversations || 0;
-          const qualified = qualActs.filter((a: any) => a.user_id === rep.id).length;
+          const qualified = distinctLeadCount(qualActs.filter((a: any) => a.user_id === rep.id));
           const leads = qualified;
           const target = sdrTargetMap.get(rep.id) || (Number(rep.sales_target) > 0 ? Number(rep.sales_target) : DEFAULT_REP_TARGET);
           let status = 'Needs attention';
@@ -344,12 +396,12 @@ export function CommandCentreDashboard() {
         }).sort((a: any, b: any) => b.leads - a.leads);
         setSdrData(repStats.slice(0, 4));
 
-        // 8. Funnel — real dials from Twilio, activity counts for the rest.
+        // 8. Funnel — real dials from Twilio, distinct qualified/marketed/sold leads.
         setFunnelData([
           { stage: 'Calls', value: String(totalDials), rate: null },
-          { stage: 'Qualified', value: String(qualActs.length), rate: totalDials ? `${pct(qualActs.length, totalDials)} qual` : '—' },
-          { stage: 'Marketed', value: String(marketedActs.length), rate: qualActs.length ? `${pct(marketedActs.length, qualActs.length)} opp` : '—' },
-          { stage: 'Sold', value: String(soldActs.length), rate: marketedActs.length ? `${pct(soldActs.length, marketedActs.length)} win` : '—' },
+          { stage: 'Qualified', value: String(qualifiedCount), rate: totalDials ? `${pct(qualifiedCount, totalDials)} qual` : '—' },
+          { stage: 'Marketed', value: String(marketedCount), rate: qualifiedCount ? `${pct(marketedCount, qualifiedCount)} opp` : '—' },
+          { stage: 'Sold', value: String(soldCount), rate: marketedCount ? `${pct(soldCount, marketedCount)} win` : '—' },
         ]);
 
         // 9. Lead quality — real status-based rates and average sale value.
@@ -367,28 +419,28 @@ export function CommandCentreDashboard() {
           avgValue,
         });
 
-        // 10. 7-day forecast — always the trailing 7 days.
-        const startOfToday = new Date(now);
-        startOfToday.setHours(0, 0, 0, 0);
-        const from7 = new Date(startOfToday);
-        from7.setDate(from7.getDate() - 6);
+        // 10. 7-day forecast — trailing 7 UK days, each bucketed by UK midnight boundaries.
+        const from7 = ukDayStart(6, now);
         const last7 = await fetchAllLeads(from7.toISOString(), now.toISOString(), 'created_at');
-        const last7Days = Array.from({ length: 7 }, (_, i) => {
-          const d = new Date(startOfToday);
-          d.setDate(d.getDate() - (6 - i));
-          return d.toISOString().split('T')[0];
-        });
-        setForecastData(last7Days.map(dateStr => ({
-          day: new Date(dateStr).toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase(),
-          leads: last7.filter((l: any) => String(l.created_at).startsWith(dateStr)).length,
-          target: baseTarget,
-        })));
+        const dayStarts = Array.from({ length: 7 }, (_, i) => ukDayStart(6 - i, now));
+        setForecastData(dayStarts.map((dayStart, i) => {
+          const dayEnd = i === 6 ? now : ukDayStart(5 - i, now);
+          const count = last7.filter((l: any) => {
+            const t = new Date(l.created_at).getTime();
+            return t >= dayStart.getTime() && t < dayEnd.getTime();
+          }).length;
+          return {
+            day: dayStart.toLocaleDateString('en-US', { weekday: 'short', timeZone: UK_TZ }).toUpperCase(),
+            leads: count,
+            target: baseTarget,
+          };
+        }));
 
         // 11. Alerts — derived from the real numbers above.
         const newAlerts: any[] = [];
-        const periodTarget = baseTarget * days;
-        if (generated < periodTarget * 0.5) {
-          newAlerts.push({ message: `Lead production is behind target (${generated}/${periodTarget} generated).`, type: 'danger', action: 'Investigate' });
+        const qualifiedPeriodTarget = qualTargetBase * days;
+        if (qualifiedCount < qualifiedPeriodTarget * 0.5) {
+          newAlerts.push({ message: `Qualified lead output is behind target (${qualifiedCount}/${qualifiedPeriodTarget} qualified).`, type: 'danger', action: 'Investigate' });
         }
         repStats.filter((r: any) => r.status === 'Behind' || r.status === 'Needs attention').slice(0, 4).forEach((r: any) => {
           newAlerts.push({ message: `${r.name} is behind their target (${r.leads}/${r.target}).`, type: 'warning', action: 'View rep' });
@@ -408,20 +460,20 @@ export function CommandCentreDashboard() {
     return () => clearInterval(interval);
   }, [dateFilter]);
 
-  const target = dailyTargetBase * rangeDays;
-  const generated = realLeadsToday;
+  const target = qualifiedTargetBase * rangeDays;
+  const qualified = realQualifiedToday;
   const projected = realProjected;
-  const remaining = Math.max(0, target - generated);
+  const remaining = Math.max(0, target - qualified);
 
   const heroData = {
     target,
-    generated,
+    qualified,
     projected,
     remaining,
     status: projected >= target ? 'On track' : 'Behind target',
   };
 
-  const progressPercentage = target ? (generated / target) * 100 : 0;
+  const progressPercentage = target ? (qualified / target) * 100 : 0;
   const projectedPercentage = target ? (projected / target) * 100 : 0;
   const isProjectionLive = dateFilter === 'Today';
 
@@ -475,10 +527,10 @@ export function CommandCentreDashboard() {
           <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 mb-4">
             <div>
               <h2 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-0.5">
-                {dateFilter === 'Today' ? "Today's Lead Production" : `${dateFilter} Lead Production`}
+                {dateFilter === 'Today' ? "Today's Qualified Leads" : `${dateFilter} Qualified Leads`}
               </h2>
               <div className="flex items-baseline gap-2">
-                <span className="text-3xl font-black text-gray-900 tracking-tighter">{heroData.generated}</span>
+                <span className="text-3xl font-black text-gray-900 tracking-tighter">{heroData.qualified}</span>
                 <span className="text-xs font-bold text-gray-500">/ {heroData.target} target</span>
               </div>
             </div>
@@ -489,8 +541,8 @@ export function CommandCentreDashboard() {
                 <p className="text-lg font-black text-gray-900 leading-none">{heroData.target}</p>
               </div>
               <div className="bg-blue-50 p-2 rounded-lg border border-blue-100 min-w-[80px]">
-                <p className="text-[9px] font-bold text-blue-600 uppercase tracking-wider mb-0.5">Generated</p>
-                <p className="text-lg font-black text-blue-900 leading-none">{heroData.generated}</p>
+                <p className="text-[9px] font-bold text-blue-600 uppercase tracking-wider mb-0.5">Qualified</p>
+                <p className="text-lg font-black text-blue-900 leading-none">{heroData.qualified}</p>
               </div>
               <div className="bg-gray-50 p-2 rounded-lg border border-gray-100 min-w-[80px]">
                 <p className="text-[9px] font-bold text-gray-500 uppercase tracking-wider mb-0.5">Remaining</p>
@@ -705,7 +757,7 @@ export function CommandCentreDashboard() {
                 <div key={i} className="flex items-center gap-2">
                   <div className="w-20 text-[10px] font-bold text-gray-700 truncate">{item.name}</div>
                   <div className="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
-                    <div className={`h-full ${item.color} rounded-full`} style={{ width: `${heroData.generated ? (item.leads / heroData.generated) * 100 : 0}%` }}></div>
+                    <div className={`h-full ${item.color} rounded-full`} style={{ width: `${realGenerated ? (item.leads / realGenerated) * 100 : 0}%` }}></div>
                   </div>
                   <div className="w-6 text-right font-black text-gray-900 text-[11px]">{item.leads}</div>
                 </div>
@@ -713,7 +765,7 @@ export function CommandCentreDashboard() {
             </div>
             <div className="mt-3 pt-2.5 border-t border-gray-100 flex justify-between items-center">
               <span className="text-[9px] font-bold text-gray-500 uppercase">Total Generated</span>
-              <span className="text-sm font-black text-gray-900">{heroData.generated}</span>
+              <span className="text-sm font-black text-gray-900">{realGenerated}</span>
             </div>
           </div>
 

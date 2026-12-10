@@ -1050,6 +1050,13 @@ function LeadDetailsV2Content() {
           schema: 'public', 
           filter: `lead_id=eq.${id}` 
         }, (payload) => {
+          // A disposition writes a note server-side, and its realtime event can
+          // land after we've already navigated to the next lead. Drop anything
+          // that isn't for the lead currently on screen, otherwise the previous
+          // lead's note gets appended to the new lead's timeline.
+          if (activeLeadIdRef.current !== id) return;
+          const payloadLeadId = (payload.eventType === 'DELETE' ? payload.old : payload.new) as { lead_id?: string } | undefined;
+          if (payloadLeadId?.lead_id && payloadLeadId.lead_id !== activeLeadIdRef.current) return;
           if (payload.eventType === 'INSERT') {
             const newNote = payload.new as LeadNote;
             setNotes(prev => {
@@ -2229,8 +2236,9 @@ function LeadDetailsV2Content() {
     isSubmittingNoteRef.current = true;
 
     try {
+      const targetLeadId = lead.id;
       const payload = {
-        lead_id: lead.id,
+        lead_id: targetLeadId,
         user_id: profile.id,
         author_name: profile.name || 'User',
         content: newNote.trim()
@@ -2248,18 +2256,22 @@ function LeadDetailsV2Content() {
         throw error;
       }
       
-      const { error: updateError } = await supabase.from('leads').update({ last_dialed_at: new Date().toISOString() }).eq('id', lead.id);
+      const { error: updateError } = await supabase.from('leads').update({ last_dialed_at: new Date().toISOString() }).eq('id', targetLeadId);
       if (updateError) {
         console.error('Failed to update last_dialed_at:', updateError);
       }
       
       // The realtime INSERT handler may have already added this note, so dedupe.
-      setNotes(prev =>
-        prev.find(n => n.id === data.id)
-          ? prev
-          : [...prev, data].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
-      );
-      setNewNote('');
+      // Only touch the list if this note's lead is still the one on screen —
+      // otherwise a slow insert would append onto the next lead's timeline.
+      if (activeLeadIdRef.current === targetLeadId) {
+        setNotes(prev =>
+          prev.find(n => n.id === data.id)
+            ? prev
+            : [...prev, data].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+        );
+        setNewNote('');
+      }
       handleTyping(false);
     } catch (error: any) {
       console.error('Submit note caught error:', error);

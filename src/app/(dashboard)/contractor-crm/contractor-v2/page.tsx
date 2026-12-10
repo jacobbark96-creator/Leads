@@ -349,6 +349,9 @@ function ContractorDetailsV2Content() {
   // for a previous contractor can never overwrite what is on screen.
   const activeContractorIdRef = useRef<string | null>(null);
 
+  // Guards against a note being inserted twice (double submit).
+  const isSubmittingNoteRef = useRef(false);
+
   const createFlagIcon = (color: string) => {
     if (typeof window === 'undefined' || !window.google) return null;
     return {
@@ -989,7 +992,11 @@ function ContractorDetailsV2Content() {
       
       await supabase.from('contractors').update({ last_dialed_at: new Date().toISOString() }).eq('id', contractor.id);
       
-      setNotes(prev => [...prev, noteData]);
+      setNotes(prev =>
+        prev.find(n => n.id === noteData.id)
+          ? prev
+          : [...prev, noteData].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+      );
       fetchTasks();
       setIsCalendarModalOpen(false);
       toast.success('Task added successfully');
@@ -1107,6 +1114,10 @@ function ContractorDetailsV2Content() {
       return;
     }
 
+    // A second submit (fast double click / Enter) would insert the note twice.
+    if (isSubmittingNoteRef.current) return;
+    isSubmittingNoteRef.current = true;
+
     try {
       const payload = {
         contractor_id: contractor.id,
@@ -1132,12 +1143,19 @@ function ContractorDetailsV2Content() {
         console.error('Failed to update last_dialed_at:', updateError);
       }
       
-      setNotes(prev => [...prev, data]);
+      // The realtime INSERT handler may have already added this note, so dedupe.
+      setNotes(prev =>
+        prev.find(n => n.id === data.id)
+          ? prev
+          : [...prev, data].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+      );
       setNewNote('');
       handleTyping(false);
     } catch (error: any) {
       console.error('Submit note caught error:', error);
       toast.error('Failed to add note: ' + error.message);
+    } finally {
+      isSubmittingNoteRef.current = false;
     }
   };
 

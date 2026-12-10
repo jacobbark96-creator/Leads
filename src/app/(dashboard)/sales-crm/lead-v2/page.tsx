@@ -482,6 +482,9 @@ function LeadDetailsV2Content() {
   // previous lead can never overwrite the lead currently on screen.
   const activeLeadIdRef = useRef<string | null>(null);
 
+  // Guards against a note being inserted twice (double submit).
+  const isSubmittingNoteRef = useRef(false);
+
   const [tasks, setTasks] = useState<any[]>([]);
   const [otherContacts, setOtherContacts] = useState<any[]>([]);
   const [availableGrants, setAvailableGrants] = useState<any[]>([]);
@@ -506,10 +509,11 @@ function LeadDetailsV2Content() {
   const [isCalculatingRoof, setIsCalculatingRoof] = useState(false);
   const [isGeocoding, setIsGeocoding] = useState(false);
 
-  // The dashboard is designed against a 1920px-wide canvas at 67% zoom (the old
-  // hardcoded values). Rather than fixing the zoom, derive it from the viewport
-  // and recalculate on resize so the one-screen layout stays intact on any
-  // monitor instead of overflowing/clipping on smaller screens.
+  // The dashboard is authored against a fixed virtual canvas (the old hardcoded
+  // zoom: 0.67 + height: 149.25vh trick). Fit that canvas to the viewport using
+  // the *largest* scale that still shows the whole screen, so the content is as
+  // large as possible without spilling off the user's screen. Recalculated on
+  // resize rather than left as a fixed zoom.
   const [viewportScale, setViewportScale] = useState<{ zoom: number; height: string }>({
     zoom: 0.67,
     height: '149.25vh',
@@ -518,12 +522,16 @@ function LeadDetailsV2Content() {
   useEffect(() => {
     const apply = () => {
       const width = window.innerWidth;
+      const height = window.innerHeight;
       if (width < 768) {
         setViewportScale({ zoom: 1, height: 'auto' });
         return;
       }
-      const scale = Math.min(Math.max((width / 1920) * 0.67, 0.4), 1);
-      // height compensates for the zoom so the layout still fills exactly one screen.
+      // Natural size of the canvas the layout is designed against.
+      const DESIGN_WIDTH = 2400; // matches the content's max-w-[2400px]
+      const DESIGN_HEIGHT = 1612; // 1080 / 0.67 — the height the original zoom filled
+      const scale = Math.min(width / DESIGN_WIDTH, height / DESIGN_HEIGHT, 1);
+      // height compensates for the zoom so the canvas fills exactly one screen.
       setViewportScale({ zoom: scale, height: `${(100 / scale).toFixed(2)}vh` });
     };
     apply();
@@ -2105,7 +2113,11 @@ function LeadDetailsV2Content() {
       
       await supabase.from('leads').update({ last_dialed_at: new Date().toISOString() }).eq('id', lead.id);
       
-      setNotes(prev => [...prev, noteData]);
+      setNotes(prev =>
+        prev.find(n => n.id === noteData.id)
+          ? prev
+          : [...prev, noteData].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+      );
       fetchTasks();
       setIsCalendarModalOpen(false);
       toast.success('Task added successfully');
@@ -2202,6 +2214,10 @@ function LeadDetailsV2Content() {
       return;
     }
 
+    // A second submit (fast double click / Enter) would insert the note twice.
+    if (isSubmittingNoteRef.current) return;
+    isSubmittingNoteRef.current = true;
+
     try {
       const payload = {
         lead_id: lead.id,
@@ -2227,12 +2243,19 @@ function LeadDetailsV2Content() {
         console.error('Failed to update last_dialed_at:', updateError);
       }
       
-      setNotes(prev => [...prev, data]);
+      // The realtime INSERT handler may have already added this note, so dedupe.
+      setNotes(prev =>
+        prev.find(n => n.id === data.id)
+          ? prev
+          : [...prev, data].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+      );
       setNewNote('');
       handleTyping(false);
     } catch (error: any) {
       console.error('Submit note caught error:', error);
       toast.error('Failed to add note: ' + error.message);
+    } finally {
+      isSubmittingNoteRef.current = false;
     }
   };
 
@@ -2841,8 +2864,8 @@ function LeadDetailsV2Content() {
         <div className="w-full max-w-[2400px] flex flex-col px-0 md:px-6 py-0 md:py-4 gap-4 h-full">
           
           {/* TOP NAVIGATION BAR */}
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center shrink-0 px-4 md:px-2 py-3 md:py-1 gap-4 bg-white md:bg-transparent border-b md:border-none border-gray-200">
-            <div className="flex items-center text-sm font-medium text-gray-500 w-full overflow-x-auto whitespace-nowrap hide-scrollbar">
+          <div className="shrink-0 px-4 md:px-2 py-3 md:py-1 bg-white md:bg-transparent border-b md:border-none border-gray-200 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+            <div className="flex items-center text-sm font-medium text-gray-500 w-full md:flex-1 md:min-w-0 overflow-x-auto whitespace-nowrap hide-scrollbar">
               <Link href="/sales-crm" className="hover:text-gray-900 transition-colors shrink-0">Sales CRM</Link>
               <span className="mx-2 shrink-0">/</span>
               <Link href={`/sales-crm?tab=${tab}`} className="hover:text-gray-900 transition-colors capitalize shrink-0">{tab} Leads</Link>
@@ -2864,7 +2887,7 @@ function LeadDetailsV2Content() {
                 </div>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-3 md:gap-4 w-full md:w-auto">
+            <div className="flex flex-wrap items-center justify-end gap-3 md:gap-4 w-full md:w-auto md:shrink-0">
               {(packId || smartViewId) && (profile?.role === 'super_admin' || profile?.role === 'rep' || profile?.role === 'admin' || profile?.permissions?.includes('can_autodial')) && (
                 <button
                   onClick={() => setIsAutoDialEnabled(!isAutoDialEnabled)}
@@ -2951,7 +2974,7 @@ function LeadDetailsV2Content() {
                   Writeup
                 </button>
               )}
-              <div className="flex items-center gap-3 md:gap-4 ml-auto">
+              <div className="flex items-center gap-3 md:gap-4">
                 <AdminNotifications />
                 <SmsNotifications />
                 {profile?.role === 'super_admin' && (

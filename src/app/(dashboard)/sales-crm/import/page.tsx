@@ -3,10 +3,12 @@ import React, { useState, useEffect } from 'react';
 import { Upload, Briefcase, ChevronDown } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { supabase } from '@/lib/supabase';
+import { useAuthStore } from '@/store/authStore';
 import { useSearchParams } from 'next/navigation';
 
 export default function LeadImport() {
   const searchParams = useSearchParams();
+  const { profile } = useAuthStore();
   const packNameParam = searchParams.get('pack');
   
   const [isUploading, setIsUploading] = useState(false);
@@ -90,7 +92,9 @@ export default function LeadImport() {
           csvText: fileText,
           uploadTarget: uploadTarget,
           uploadName: uploadName || undefined,
-          leadPackId: selectedPackId || undefined
+          leadPackId: selectedPackId || undefined,
+          uploadedByUserId: profile?.id,
+          uploaderName: profile?.name
         }),
       });
 

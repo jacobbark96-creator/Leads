@@ -4,6 +4,16 @@ import { parseCSV } from '../../../../lib/csvParser';
 
 export const runtime = 'edge';
 
+// Tolerant numeric parser: handles values like "£123.45", "1,200", "0.28p" or
+// "3200 kWh" that commonly appear in supplier/energy CSVs.
+function parseNumberValue(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const cleaned = String(value).replace(/[^0-9.\-]/g, '');
+  if (!cleaned || cleaned === '-' || cleaned === '.' || cleaned === '-.') return null;
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 export async function POST(request: NextRequest) {
   try {
     const supabaseAdmin = createClient(
@@ -16,6 +26,8 @@ export async function POST(request: NextRequest) {
     let uploadTarget = 'fresh';
     let uploadName = '';
     let leadPackId = null;
+    let uploadedByUserId: string | null = null;
+    let uploaderName = 'CSV Import';
 
     const contentType = request.headers.get('content-type') || '';
     
@@ -25,6 +37,8 @@ export async function POST(request: NextRequest) {
       uploadTarget = body.uploadTarget || 'fresh';
       uploadName = body.uploadName || '';
       leadPackId = body.leadPackId || null;
+      uploadedByUserId = body.uploadedByUserId || null;
+      uploaderName = body.uploaderName || 'CSV Import';
     } else {
       const formData = await request.formData();
       const file = formData.get('file') as File;
@@ -34,6 +48,8 @@ export async function POST(request: NextRequest) {
       uploadTarget = formData.get('uploadTarget') as string || 'fresh';
       uploadName = formData.get('uploadName') as string || '';
       leadPackId = formData.get('leadPackId') as string || null;
+      uploadedByUserId = formData.get('uploadedByUserId') as string || null;
+      uploaderName = formData.get('uploaderName') as string || 'CSV Import';
     }
 
     if (!fileContent) {
@@ -80,6 +96,10 @@ export async function POST(request: NextRequest) {
         phone: record.phone || record.mobile || 'No Phone',
         secondary_phone: record.secondary_phone || null,
         domain: record.website || null,
+        monthly_spend: parseNumberValue(record.monthly_spend),
+        unit_rate: parseNumberValue(record.unit_rate),
+        night_unit_rate: parseNumberValue(record.night_unit_rate),
+        est_ann_consumption: parseNumberValue(record.est_ann_consumption),
         status: uploadTarget,
         upload_name: uploadName,
         is_in_pack: !!leadPackId,
@@ -87,6 +107,14 @@ export async function POST(request: NextRequest) {
         csv_data: rawData,
         enrichment_status: 'pending' // Just mark as pending, an external worker script will poll for these
       };
+    });
+
+    // Any "notes" column in the CSV becomes a team note on the new lead.
+    const notesToInsert = parsedRecords.map(record => {
+      const note = record.import_notes;
+      if (note === null || note === undefined) return null;
+      const trimmed = String(note).trim();
+      return trimmed.length > 0 ? trimmed : null;
     });
 
     const batches = [];
@@ -97,7 +125,10 @@ export async function POST(request: NextRequest) {
     const batchErrors: any[] = [];
     
     // Process batches sequentially to prevent overloading and timeouts on large imports
-    for (const batch of batches) {
+    for (let batchIndex = 0; batchIndex < batches.length; batchIndex++) {
+      const batch = batches[batchIndex];
+      const batchStart = batchIndex * BATCH_SIZE;
+
       try {
         const { data: insertedBatch, error } = await supabaseAdmin
           .from('leads')
@@ -112,6 +143,39 @@ export async function POST(request: NextRequest) {
 
         if (insertedBatch && insertedBatch.length > 0) {
           insertedLeads.push(...insertedBatch);
+
+          // Write any CSV "notes" column as a team note on the matching lead.
+          const noteRows: any[] = [];
+          const noteLeadIds: string[] = [];
+          insertedBatch.forEach((lead, offset) => {
+            const content = notesToInsert[batchStart + offset];
+            if (content) {
+              noteRows.push({
+                lead_id: lead.id,
+                user_id: uploadedByUserId,
+                author_name: uploaderName,
+                content
+              });
+              noteLeadIds.push(lead.id);
+            }
+          });
+
+          if (noteRows.length > 0) {
+            const { error: noteError } = await supabaseAdmin
+              .from('lead_notes')
+              .insert(noteRows);
+
+            if (noteError) {
+              console.error('Error inserting imported lead notes:', noteError);
+            } else {
+              // The lead_notes insert trigger stamps last_dialed_at. A CSV note is
+              // imported context, not a call, so keep these leads undialled.
+              await supabaseAdmin
+                .from('leads')
+                .update({ last_dialed_at: null })
+                .in('id', noteLeadIds);
+            }
+          }
 
           if (leadPackId) {
             const memberships = insertedBatch.map(lead => ({

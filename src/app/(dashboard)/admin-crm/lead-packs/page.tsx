@@ -251,7 +251,9 @@ export default function LeadPacksPage() {
           csvText: fileText,
           uploadTarget: 'fresh',
           leadPackId: showUploadModal,
-          uploadName: `Pack: ${pack?.name}`
+          uploadName: `Pack: ${pack?.name}`,
+          uploadedByUserId: profile?.id,
+          uploaderName: profile?.name
         }),
       });
 

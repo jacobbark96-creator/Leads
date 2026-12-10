@@ -7,6 +7,51 @@ import Papa from 'papaparse';
 export function fuzzyMapColumn(header: string): string | null {
   const normalized = header?.toLowerCase?.()?.replace(/[^a-z0-9]/g, '') || '';
 
+  // Energy / qualification fields. These are checked first so headers like
+  // "Contact Notes" or "Unit Rate (p/kWh)" resolve to the right field instead
+  // of being swallowed by the generic text rules below.
+  if (normalized.includes('note') || normalized.includes('comment') || normalized.includes('remark')) {
+    return 'import_notes';
+  }
+
+  if (
+    normalized.includes('nightunitrate') ||
+    normalized.includes('nightrate') ||
+    normalized.includes('offpeak') ||
+    normalized.includes('economy7') ||
+    normalized.includes('e7rate')
+  ) {
+    return 'night_unit_rate';
+  }
+
+  if (
+    normalized.includes('unitrate') ||
+    normalized.includes('dayrate') ||
+    normalized.includes('unitcost') ||
+    normalized.includes('unitprice') ||
+    normalized.includes('electricityrate') ||
+    /\brate\b/i.test(header || '')
+  ) {
+    return 'unit_rate';
+  }
+
+  if (
+    normalized.includes('consumption') ||
+    normalized.includes('annualusage') ||
+    normalized.includes('annualuse') ||
+    normalized.includes('usage') ||
+    normalized.includes('kwh') ||
+    normalized === 'eac'
+  ) {
+    return 'est_ann_consumption';
+  }
+
+  if (!normalized.includes('annual') && !normalized.includes('year')) {
+    if (normalized.includes('monthly') || normalized.includes('spend')) {
+      return 'monthly_spend';
+    }
+  }
+
   if (normalized.includes('company') || normalized.includes('business') || normalized.includes('client') || normalized.includes('organization') || normalized.includes('trading')) {
     return 'company_name';
   }

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
+import { useTextSizeStore, getTextSizeScale } from '@/store/textSizeStore';
 import { Lead, StaffUser, LeadNote } from '@/types';
 import AiCallSummaryCard from '@/components/AiCallSummaryCard';
 import toast from 'react-hot-toast';
@@ -446,6 +447,11 @@ function LeadDetailsV2Content() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { profile } = useAuthStore();
+  const { textSize } = useTextSizeStore();
+  // Persisted store rehydrates after hydration, so only apply the user's text
+  // size once mounted to avoid a server/client style mismatch.
+  const [isTextSizeMounted, setIsTextSizeMounted] = useState(false);
+  useEffect(() => setIsTextSizeMounted(true), []);
   
   const id = searchParams.get('id');
   const tab = searchParams.get('tab') || 'unqualified';
@@ -530,7 +536,11 @@ function LeadDetailsV2Content() {
       // Natural size of the canvas the layout is designed against.
       const DESIGN_WIDTH = 2400; // matches the content's max-w-[2400px]
       const DESIGN_HEIGHT = 1612; // 1080 / 0.67 — the height the original zoom filled
-      const scale = Math.min(width / DESIGN_WIDTH, height / DESIGN_HEIGHT, 1);
+      // Render a little larger than a strict fit (the strict height fit leaves a
+      // bit of slack once the inner columns' own padding is taken into account)
+      // while still keeping everything on screen.
+      const FIT_BOOST = 1.12;
+      const scale = Math.min(width / DESIGN_WIDTH, (height / DESIGN_HEIGHT) * FIT_BOOST, 1);
       // height compensates for the zoom so the canvas fills exactly one screen.
       setViewportScale({ zoom: scale, height: `${(100 / scale).toFixed(2)}vh` });
     };
@@ -2792,8 +2802,13 @@ function LeadDetailsV2Content() {
   const additionalContacts = companyEnrichment?.contacts || [];
   const isResidential = lead.building_type === 'Residential';
 
+  // The user-selected text size multiplies the fitted zoom. The height is
+  // re-derived so the scaled canvas still fills exactly one screen.
+  const effectiveZoom = viewportScale.zoom * (isTextSizeMounted ? getTextSizeScale(textSize) : 1);
+  const effectiveHeight = viewportScale.height === 'auto' ? 'auto' : `${(100 / effectiveZoom).toFixed(2)}vh`;
+
   return (
-    <div className="min-h-screen bg-[#f5f7fb] font-sans text-[#111827] flex flex-col md:overflow-hidden" style={{ zoom: viewportScale.zoom, height: viewportScale.height }}>
+    <div className="min-h-screen bg-[#f5f7fb] font-sans text-[#111827] flex flex-col md:overflow-hidden" style={{ zoom: effectiveZoom, height: effectiveHeight }}>
       {/* PACK TOP BAR */}
       {packId && packInfo && (
         <div className="h-auto md:h-20 bg-[#111827] text-white flex flex-col md:flex-row items-center justify-between px-4 md:px-8 py-4 md:py-0 flex-shrink-0 z-50 gap-4">

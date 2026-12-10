@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Device, Call } from '@twilio/voice-sdk';
 import { usePathname } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
+import { useTextSizeStore, TEXT_SIZE_OPTIONS } from '@/store/textSizeStore';
 import { supabase } from '@/lib/supabase';
 import toast from 'react-hot-toast';
 import { MessageSquare, Phone, PhoneOff, Mic, MicOff, Volume2, Hash, Settings, Check, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -13,6 +14,7 @@ import { resolveContractorName } from '@/lib/resolveContractorName';
 
 export const DialerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { profile } = useAuthStore();
+  const { textSize, setTextSize } = useTextSizeStore();
   const pathname = usePathname();
   const [device, setDevice] = useState<Device | null>(null);
   const [telnyxDevice, setTelnyxDevice] = useState<any>(null);
@@ -977,7 +979,7 @@ export const DialerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             <div className="bg-gray-900 border border-gray-700 rounded-2xl shadow-2xl overflow-hidden w-72 animate-in slide-in-from-bottom-5">
               <div className="p-4 border-b border-gray-700 flex justify-between items-center bg-gray-800/50">
                 <h3 className="font-bold text-sm text-white flex items-center gap-2">
-                  <Settings className="w-4 h-4 text-blue-400" /> Audio Settings
+                  <Settings className="w-4 h-4 text-blue-400" /> Settings
                 </h3>
                 <button onClick={() => setShowSettings(false)} className="text-gray-400 hover:text-white transition-colors">
                   &times;
@@ -1029,6 +1031,26 @@ export const DialerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                         </button>
                       ))
                     )}
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-gray-800">
+                  <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest mb-2 block">Text Size (Lead Details)</label>
+                  <div className="grid grid-cols-2 gap-1">
+                    {TEXT_SIZE_OPTIONS.map(option => (
+                      <button
+                        key={option.value}
+                        onClick={() => setTextSize(option.value)}
+                        className={`px-3 py-2 rounded-lg text-[11px] flex items-center justify-between transition-colors ${
+                          textSize === option.value
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-white/5 text-gray-300 hover:bg-white/10'
+                        }`}
+                      >
+                        <span className="truncate flex-1 text-left">{option.label}</span>
+                        {textSize === option.value && <Check className="w-3 h-3 shrink-0 ml-2" />}
+                      </button>
+                    ))}
                   </div>
                 </div>
 

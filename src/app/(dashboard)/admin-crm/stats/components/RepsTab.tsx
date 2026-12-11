@@ -256,14 +256,11 @@ export function RepsTab() {
 
   const dailyTotals = useMemo(() => aggregateByUser(windowRows), [windowRows]);
   const summaryTotals = useMemo(() => aggregateByUser(summaryRows), [summaryRows]);
-  const summaryHasMetrics = useMemo(
-    () => summaryTotals.some(t => t.dials || t.qualified || t.sold || t.sat || t.refunded),
-    [summaryTotals]
-  );
 
-  // "Total" leans on the all-time Summary tab when it carries usable numbers,
-  // otherwise it just sums every daily row.
-  const usingSummary = scope === 'total' && summaryHasMetrics;
+  // "Total" leans on the all-time Summary tab, but only when it actually
+  // carries the metric being ranked on - otherwise it falls back to summing the
+  // daily rows, so a Summary tab without (say) a Sold column doesn't blank it.
+  const usingSummary = scope === 'total' && summaryTotals.some(t => t[rankMetric] > 0);
 
   const leaderboard = useMemo(() => {
     const base = usingSummary ? summaryTotals : dailyTotals;
@@ -272,14 +269,10 @@ export function RepsTab() {
     );
   }, [usingSummary, summaryTotals, dailyTotals, rankMetric]);
 
-  // If the chosen metric is empty for every rep (e.g. the sheet has no dials
-  // column), fall back to the first metric that does have data.
-  useEffect(() => {
-    if (!leaderboard.length) return;
-    if (leaderboard.some(r => r[rankMetric] > 0)) return;
-    const fallback = RANK_METRICS.find(m => leaderboard.some(r => r[m] > 0));
-    if (fallback && fallback !== rankMetric) setRankMetric(fallback);
-  }, [leaderboard, rankMetric]);
+  const metricHasData = useMemo(
+    () => leaderboard.some(r => r[rankMetric] > 0),
+    [leaderboard, rankMetric]
+  );
 
   const visibleLeaderboard = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -524,7 +517,12 @@ export function RepsTab() {
                 </button>
               ))}
             </div>
-            {usingSummary && <span className="text-xs text-gray-400">All-time totals from the Summary tab</span>}
+            {usingSummary && !query && <span className="text-xs text-gray-400">All-time totals from the Summary tab</span>}
+            {!metricHasData && (
+              <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700 ring-1 ring-amber-200">
+                No {metricLabel(rankMetric).toLowerCase()} recorded for this period
+              </span>
+            )}
           </div>
 
           {/* Podium */}

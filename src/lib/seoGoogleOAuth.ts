@@ -146,22 +146,54 @@ export async function refreshGoogleToken(refreshToken: string): Promise<GoogleTo
 }
 
 // Discovery helpers used right after a successful consent.
-export async function discoverGoogleAccount(accessToken: string) {
+type DiscoveryFetch =
+  | { ok: true; status: number; json: any; message: '' }
+  | { ok: false; status: number; json: null; message: string };
+
+async function fetchJson(url: string, headers: Record<string, string>): Promise<DiscoveryFetch> {
+  try {
+    const res = await fetch(url, { headers });
+    const text = await res.text();
+    let json: any = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        json: null,
+        message: json?.error?.message || text.slice(0, 300) || `HTTP ${res.status}`,
+      };
+    }
+    return { ok: true, status: res.status, json, message: '' };
+  } catch (e: any) {
+    return { ok: false, status: 0, json: null, message: e?.message || 'network error' };
+  }
+}
+
+export interface GoogleDiscovery {
+  email: string | null;
+  ga4PropertyId: string | null;
+  siteUrl: string | null;
+  /** Why each provider came back empty, so the callback can report it. */
+  reasons: { ga4: string | null; gsc: string | null };
+}
+
+export async function discoverGoogleAccount(accessToken: string): Promise<GoogleDiscovery> {
   const headers = { Authorization: `Bearer ${accessToken}` };
 
   const [userinfo, ga4, gsc] = await Promise.all([
-    fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    fetch('https://analyticsadmin.googleapis.com/v1beta/accountSummaries?pageSize=200', { headers })
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null),
-    fetch('https://www.googleapis.com/webmasters/v3/sites', { headers })
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null),
+    fetchJson('https://www.googleapis.com/oauth2/v3/userinfo', headers),
+    fetchJson('https://analyticsadmin.googleapis.com/v1beta/accountSummaries?pageSize=200', headers),
+    fetchJson('https://www.googleapis.com/webmasters/v3/sites', headers),
   ]);
 
   // First GA4 property across all accounts, stored as the numeric id.
   let ga4PropertyId: string | null = null;
-  for (const account of ga4?.accountSummaries || []) {
+  for (const account of ga4.json?.accountSummaries || []) {
     const prop = account?.propertySummaries?.[0]?.property as string | undefined;
     if (prop) {
       ga4PropertyId = prop.replace(/^properties\//, '');
@@ -169,11 +201,20 @@ export async function discoverGoogleAccount(accessToken: string) {
     }
   }
 
-  const siteUrl: string | null = gsc?.siteEntry?.[0]?.siteUrl || null;
+  const siteUrl: string | null = gsc.json?.siteEntry?.[0]?.siteUrl || null;
 
   return {
-    email: (userinfo?.email as string | undefined) || null,
+    email: (userinfo.json?.email as string | undefined) || null,
     ga4PropertyId,
     siteUrl,
+    reasons: {
+      ga4: ga4.ok
+        ? ga4PropertyId ? null : 'GA4 returned an empty property list'
+        : `GA4 HTTP ${ga4.status}: ${ga4.message}`,
+      gsc: gsc.ok
+        ? siteUrl ? null : 'Search Console returned an empty site list'
+        : `Search Console HTTP ${gsc.status}: ${gsc.message}`,
+    },
   };
 }
+

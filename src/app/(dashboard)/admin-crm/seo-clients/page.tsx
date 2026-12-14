@@ -116,9 +116,14 @@ export default function SeoClientsPage() {
     if (!g) return;
 
     const missing = params.get('missing');
+    const why = params.get('why');
     if (g === 'connected') {
       if (missing) {
-        toast(`Google connected — no data found for: ${missing.replace(/,/g, ', ')}`, { icon: '⚠️' });
+        if (why) console.error('[seo] google discovery failed:', why);
+        toast(
+          `Google connected — no data found for: ${missing.replace(/,/g, ', ')}${why ? ` — ${why}` : ''}`,
+          { icon: '⚠️', duration: 20000 }
+        );
       } else {
         toast.success('Google connected — data will sync shortly');
       }
@@ -131,6 +136,7 @@ export default function SeoClientsPage() {
 
     params.delete('google');
     params.delete('missing');
+    params.delete('why');
     const qs = params.toString();
     window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : ''));
   }, [load]);

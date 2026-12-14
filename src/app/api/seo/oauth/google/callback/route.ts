@@ -47,7 +47,7 @@ export async function GET(req: NextRequest) {
     existing?.find((i) => i?.credentials?.refresh_token)?.credentials?.refresh_token || null;
   const refreshToken = tokens.refresh_token || existingRefresh;
 
-  const { email, ga4PropertyId, siteUrl } = await discoverGoogleAccount(tokens.access_token);
+  const { email, ga4PropertyId, siteUrl, reasons } = await discoverGoogleAccount(tokens.access_token);
 
   const base = {
     access_token: tokens.access_token,
@@ -102,5 +102,14 @@ export async function GET(req: NextRequest) {
   const missing: string[] = [];
   if (!ga4PropertyId) missing.push('ga4');
   if (!siteUrl) missing.push('search_console');
-  return back(missing.length ? `google=connected&missing=${missing.join(',')}` : 'google=connected');
+
+  // Pass the underlying API reason back to the admin UI so a failure is
+  // diagnosable (disabled API, missing permission, empty account, ...).
+  const why = [reasons.ga4, reasons.gsc].filter(Boolean).join(' | ');
+  if (why) console.error('[seo/oauth/google] discovery:', why);
+
+  if (!missing.length) return back('google=connected');
+  return back(
+    `google=connected&missing=${missing.join(',')}${why ? `&why=${encodeURIComponent(why)}` : ''}`
+  );
 }

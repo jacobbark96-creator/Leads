@@ -656,6 +656,7 @@ function IntegrationsModal({
 
         <div className="p-6 space-y-3">
           <ConnectGoogleButton clientId={client.id} authHeaders={authHeaders} />
+          <GooglePropertyPicker clientId={client.id} authHeaders={authHeaders} onChanged={onChanged} />
           {PROVIDERS.map((p) => (
             <ProviderRow
               key={p.key}
@@ -721,6 +722,145 @@ function ConnectGoogleButton({
         {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Link2 className="w-3.5 h-3.5" />}
         Connect
       </button>
+    </div>
+  );
+}
+
+function GooglePropertyPicker({
+  clientId, authHeaders, onChanged,
+}: {
+  clientId: string;
+  authHeaders: () => Promise<Record<string, string>>;
+  onChanged: () => void;
+}) {
+  const [loading, setLoading] = useState(true);
+  const [notConnected, setNotConnected] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [ga4, setGa4] = useState<{ selected: string | null; options: any[]; reason: string | null }>({
+    selected: null, options: [], reason: null,
+  });
+  const [gsc, setGsc] = useState<{ selected: string | null; options: any[]; reason: string | null }>({
+    selected: null, options: [], reason: null,
+  });
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    setNotConnected(false);
+    try {
+      const res = await fetch(
+        `/api/seo/integrations/google-properties?clientId=${encodeURIComponent(clientId)}`,
+        { headers: await authHeaders(), cache: 'no-store' }
+      );
+      const json = await res.json().catch(() => ({}));
+      if (res.status === 400) {
+        // Google simply isn't linked yet — the Connect button covers that case.
+        setNotConnected(true);
+        return;
+      }
+      if (!res.ok) throw new Error(json.error || 'Failed to load Google properties');
+      setGa4({
+        selected: json.ga4?.selected ?? null,
+        options: json.ga4?.options ?? [],
+        reason: json.ga4?.reason ?? null,
+      });
+      setGsc({
+        selected: json.gsc?.selected ?? null,
+        options: json.gsc?.options ?? [],
+        reason: json.gsc?.reason ?? null,
+      });
+    } catch (err: any) {
+      setError(err.message || 'Failed to load Google properties');
+    } finally {
+      setLoading(false);
+    }
+  }, [clientId, authHeaders]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const save = async (provider: 'ga4' | 'search_console', value: string) => {
+    if (!value) return;
+    setSavingKey(provider);
+    try {
+      const res = await fetch('/api/seo/integrations/google-properties', {
+        method: 'POST',
+        headers: await authHeaders(),
+        body: JSON.stringify({ seo_client_id: clientId, provider, value }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Failed to save selection');
+      if (provider === 'ga4') setGa4((s) => ({ ...s, selected: value }));
+      else setGsc((s) => ({ ...s, selected: value }));
+      toast.success(provider === 'ga4' ? 'GA4 property updated' : 'Search Console site updated');
+      onChanged();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to save selection');
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  if (notConnected) return null;
+
+  if (loading) {
+    return (
+      <div className="flex items-center gap-2 px-1 text-[10px] font-semibold text-gray-400">
+        <Loader2 className="w-3 h-3 animate-spin" /> Loading Google properties…
+      </div>
+    );
+  }
+
+  const rows: {
+    key: 'ga4' | 'search_console';
+    label: string;
+    state: { selected: string | null; options: any[]; reason: string | null };
+    placeholder: string;
+  }[] = [
+    { key: 'ga4', label: 'GA4 property', state: ga4, placeholder: 'Select a GA4 property…' },
+    { key: 'search_console', label: 'Search Console site', state: gsc, placeholder: 'Select a Search Console site…' },
+  ];
+
+  return (
+    <div className="border border-gray-100 rounded-xl p-4 space-y-3 bg-gray-50/50">
+      <div className="flex items-center justify-between">
+        <div>
+          <div className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">Data source</div>
+          <div className="text-[10px] text-gray-400">Choose which property &amp; site this dashboard reports on.</div>
+        </div>
+        {error && <div className="text-[10px] font-semibold text-red-500 text-right max-w-[50%]">{error}</div>}
+      </div>
+
+      {rows.map((r) => {
+        const empty = r.state.options.length === 0;
+        return (
+          <div key={r.key}>
+            <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">{r.label}</label>
+            <div className="flex items-center gap-2 mt-1">
+              <select
+                value={r.state.selected || ''}
+                onChange={(e) => save(r.key, e.target.value)}
+                disabled={empty || savingKey === r.key}
+                className={inputCls}
+              >
+                <option value="">{empty ? r.state.reason || 'Nothing available' : r.placeholder}</option>
+                {r.state.options.map((o) => {
+                  const value = r.key === 'ga4' ? o.id : o.siteUrl;
+                  const text = r.key === 'ga4' ? o.label || o.name || o.id : o.siteUrl;
+                  return (
+                    <option key={value} value={value}>
+                      {text}
+                    </option>
+                  );
+                })}
+              </select>
+              {savingKey === r.key && <Loader2 className="w-3.5 h-3.5 animate-spin text-gray-400 shrink-0" />}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -47,7 +47,8 @@ export async function GET(req: NextRequest) {
     existing?.find((i) => i?.credentials?.refresh_token)?.credentials?.refresh_token || null;
   const refreshToken = tokens.refresh_token || existingRefresh;
 
-  const { email, ga4PropertyId, siteUrl, reasons } = await discoverGoogleAccount(tokens.access_token);
+  const { email, ga4PropertyId, siteUrl, ga4Properties, gscSites, reasons } =
+    await discoverGoogleAccount(tokens.access_token);
 
   const base = {
     access_token: tokens.access_token,
@@ -63,7 +64,8 @@ export async function GET(req: NextRequest) {
       seo_client_id: clientId,
       provider: 'ga4',
       label: 'Google Analytics 4',
-      credentials: { ...base, property_id: ga4PropertyId },
+      // Keep the full list so the admin can switch property from the API-keys screen.
+      credentials: { ...base, property_id: ga4PropertyId, available_properties: ga4Properties },
       status: ga4PropertyId ? 'connected' : 'error',
       last_synced_at: null as string | null,
     },
@@ -71,7 +73,7 @@ export async function GET(req: NextRequest) {
       seo_client_id: clientId,
       provider: 'search_console',
       label: 'Google Search Console',
-      credentials: { ...base, site_url: siteUrl },
+      credentials: { ...base, site_url: siteUrl, available_sites: gscSites },
       status: siteUrl ? 'connected' : 'error',
       last_synced_at: null as string | null,
     },

@@ -174,14 +174,35 @@ async function fetchJson(url: string, headers: Record<string, string>): Promise<
   }
 }
 
+export interface Ga4PropertyOption {
+  /** Numeric GA4 property id, e.g. "123456789". */
+  id: string;
+  name: string;
+  account: string | null;
+  /** Pre-composed "Account — Property" label for the picker. */
+  label: string;
+}
+
+export interface GscSiteOption {
+  siteUrl: string;
+  permissionLevel: string | null;
+}
+
 export interface GoogleDiscovery {
   email: string | null;
+  /** Defaults (first item of each list) used when nobody has picked yet. */
   ga4PropertyId: string | null;
   siteUrl: string | null;
+  /** Every GA4 property + Search Console site the account can see. */
+  ga4Properties: Ga4PropertyOption[];
+  gscSites: GscSiteOption[];
   /** Why each provider came back empty, so the callback can report it. */
   reasons: { ga4: string | null; gsc: string | null };
 }
 
+// Lists every GA4 property and Search Console site the connected account can
+// access. An account commonly holds several of each, so the admin picks the one
+// that belongs to a given SEO client.
 export async function discoverGoogleAccount(accessToken: string): Promise<GoogleDiscovery> {
   const headers = { Authorization: `Bearer ${accessToken}` };
 
@@ -191,28 +212,45 @@ export async function discoverGoogleAccount(accessToken: string): Promise<Google
     fetchJson('https://www.googleapis.com/webmasters/v3/sites', headers),
   ]);
 
-  // First GA4 property across all accounts, stored as the numeric id.
-  let ga4PropertyId: string | null = null;
+  const ga4Properties: Ga4PropertyOption[] = [];
   for (const account of ga4.json?.accountSummaries || []) {
-    const prop = account?.propertySummaries?.[0]?.property as string | undefined;
-    if (prop) {
-      ga4PropertyId = prop.replace(/^properties\//, '');
-      break;
+    const accountName = (account?.displayName as string | undefined) || null;
+    for (const prop of account?.propertySummaries || []) {
+      const raw = prop?.property as string | undefined;
+      if (!raw) continue;
+      const id = raw.replace(/^properties\//, '');
+      const name = (prop?.displayName as string | undefined) || id;
+      ga4Properties.push({
+        id,
+        name,
+        account: accountName,
+        label: accountName ? `${accountName} — ${name}` : name,
+      });
     }
   }
 
-  const siteUrl: string | null = gsc.json?.siteEntry?.[0]?.siteUrl || null;
+  const gscSites: GscSiteOption[] = (gsc.json?.siteEntry || [])
+    .filter((s: any) => s?.siteUrl)
+    .map((s: any) => ({
+      siteUrl: s.siteUrl as string,
+      permissionLevel: (s.permissionLevel as string | undefined) || null,
+    }));
+
+  const ga4PropertyId = ga4Properties[0]?.id ?? null;
+  const siteUrl = gscSites[0]?.siteUrl ?? null;
 
   return {
     email: (userinfo.json?.email as string | undefined) || null,
     ga4PropertyId,
     siteUrl,
+    ga4Properties,
+    gscSites,
     reasons: {
       ga4: ga4.ok
-        ? ga4PropertyId ? null : 'GA4 returned an empty property list'
+        ? ga4Properties.length ? null : 'GA4 returned an empty property list'
         : `GA4 HTTP ${ga4.status}: ${ga4.message}`,
       gsc: gsc.ok
-        ? siteUrl ? null : 'Search Console returned an empty site list'
+        ? gscSites.length ? null : 'Search Console returned an empty site list'
         : `Search Console HTTP ${gsc.status}: ${gsc.message}`,
     },
   };

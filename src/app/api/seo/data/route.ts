@@ -58,7 +58,7 @@ export async function GET(req: NextRequest) {
         .order('search_volume', { ascending: false }),
       supabaseAdmin
         .from('seo_integrations')
-        .select('provider, label, status, last_synced_at')
+        .select('provider, label, status, last_synced_at, credentials')
         .eq('seo_client_id', client.id),
       supabaseAdmin
         .from('seo_grid_rankings')
@@ -114,7 +114,13 @@ export async function GET(req: NextRequest) {
       client,
       metrics: metricsRes.data || [],
       keywords: keywordsRes.data || [],
-      integrations: integrationsRes.data || [],
+      integrations: (integrationsRes.data || []).map((i: any) => ({
+        provider: i.provider,
+        label: i.label,
+        status: i.status,
+        last_synced_at: i.last_synced_at,
+        last_error: i.credentials?.last_sync_error || null,
+      })),
       grid: gridRes.data || [],
       gbp: gbpRes.data || [],
       backlinks: backlinksRes.data || [],

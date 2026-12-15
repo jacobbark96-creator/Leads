@@ -15,6 +15,7 @@ type Integration = {
   label: string | null;
   status: string;
   last_synced_at: string | null;
+  last_error?: string | null;
 };
 
 type SeoClient = {
@@ -353,6 +354,7 @@ export default function SeoClientsPage() {
                   c.integrations.map((i) => (
                     <span
                       key={i.id}
+                      title={i.last_error || undefined}
                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${
                         i.status === 'connected'
                           ? 'bg-emerald-50 text-emerald-600'
@@ -938,12 +940,19 @@ function ProviderRow({
         onClick={() => setOpen(!open)}
         className="w-full flex items-center justify-between px-4 py-3 hover:bg-gray-50 transition-colors"
       >
-        <div className="flex items-center gap-2.5">
-          <span className={`w-2 h-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-gray-300'}`} />
-          <span className="text-xs font-bold text-gray-800">{providerLabel}</span>
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className={`w-2 h-2 rounded-full shrink-0 ${connected ? 'bg-emerald-500' : integration?.status === 'error' ? 'bg-red-500' : 'bg-gray-300'}`} />
+          <div className="min-w-0 text-left">
+            <span className="text-xs font-bold text-gray-800">{providerLabel}</span>
+            {!connected && integration?.last_error && (
+              <p className="text-[10px] font-semibold text-red-500 truncate max-w-[260px]" title={integration.last_error}>
+                {integration.last_error}
+              </p>
+            )}
+          </div>
         </div>
-        <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
-          {connected ? 'Connected' : 'Not linked'}
+        <span className={`text-[10px] font-bold uppercase tracking-wider ${integration?.status === 'error' ? 'text-red-500' : 'text-gray-400'}`}>
+          {connected ? 'Connected' : integration?.status === 'error' ? 'Error' : 'Not linked'}
         </span>
       </button>
 

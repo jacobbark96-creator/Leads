@@ -184,16 +184,25 @@ export async function syncSeoClient(sb: SupabaseClient, client: SeoClientLite) {
       if (integ.provider === 'ga4') await syncGa4(sb, client.id, fresh);
       else await syncSearchConsole(sb, client.id, fresh);
 
+      // Drop any previous failure note so the UI stops showing a stale error.
+      const { last_sync_error: _omit, ...cleanCreds } = fresh as GoogleCreds & {
+        last_sync_error?: string;
+      };
       await sb
         .from('seo_integrations')
-        .update({ credentials: fresh, last_synced_at: new Date().toISOString(), status: 'connected' })
+        .update({ credentials: cleanCreds, last_synced_at: new Date().toISOString(), status: 'connected' })
         .eq('id', integ.id);
 
       results[integ.provider] = 'ok';
     } catch (err: any) {
-      console.error(`[seo-sync] ${client.slug}/${integ.provider} failed:`, err?.message);
-      results[integ.provider] = `error: ${err?.message || 'unknown'}`;
-      await sb.from('seo_integrations').update({ status: 'error' }).eq('id', integ.id);
+      const message = err?.message || 'unknown error';
+      console.error(`[seo-sync] ${client.slug}/${integ.provider} failed:`, message);
+      results[integ.provider] = `error: ${message}`;
+      // Persist the reason so the admin UI can show why instead of a bare "not connected".
+      await sb
+        .from('seo_integrations')
+        .update({ credentials: { ...creds, last_sync_error: message }, status: 'error' })
+        .eq('id', integ.id);
     }
   }
 

@@ -51,7 +51,7 @@ type Keyword = {
   country: string | null;
 };
 
-type Integration = { provider: string; label: string | null; status: string; last_synced_at: string | null };
+type Integration = { provider: string; label: string | null; status: string; last_synced_at: string | null; last_error?: string | null };
 
 type GridCell = {
   keyword: string;
@@ -710,8 +710,12 @@ function Dashboard({
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-gray-800 truncate">{i.label || providerName(i.provider)}</div>
-                          <div className="text-[10px] font-semibold text-gray-400 truncate">
-                            {i.last_synced_at ? `Synced ${new Date(i.last_synced_at).toLocaleDateString()}` : 'Awaiting first sync'}
+                          <div className={`text-[10px] font-semibold truncate ${i.status === 'error' ? 'text-red-500' : 'text-gray-400'}`} title={i.last_error || undefined}>
+                            {i.status === 'error' && i.last_error
+                              ? i.last_error
+                              : i.last_synced_at
+                              ? `Synced ${new Date(i.last_synced_at).toLocaleDateString()}`
+                              : 'Awaiting first sync'}
                           </div>
                         </div>
                         {i.status === 'connected' ? (

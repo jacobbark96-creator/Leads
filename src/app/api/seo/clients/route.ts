@@ -61,9 +61,18 @@ export async function GET(req: NextRequest) {
   if (ids.length) {
     const { data } = await supabaseAdmin
       .from('seo_integrations')
-      .select('id, seo_client_id, provider, label, status, last_synced_at')
+      .select('id, seo_client_id, provider, label, status, last_synced_at, credentials')
       .in('seo_client_id', ids);
-    integrations = data || [];
+    // Surface why a provider failed without ever sending tokens to the browser.
+    integrations = (data || []).map((i: any) => ({
+      id: i.id,
+      seo_client_id: i.seo_client_id,
+      provider: i.provider,
+      label: i.label,
+      status: i.status,
+      last_synced_at: i.last_synced_at,
+      last_error: i.credentials?.last_sync_error || null,
+    }));
   }
 
   return NextResponse.json({

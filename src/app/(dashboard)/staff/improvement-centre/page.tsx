@@ -518,8 +518,12 @@ export default function ImprovementCentrePage() {
         .in('role', REP_ROLES)
         .order('name');
       const list = (data || []) as RepOption[];
-      setReps(list);
-      if (list.length) setActiveUserId(list[0].id);
+      const others = list.filter((r) => r.id !== profile.id);
+      // Managers (admin / super admin) can listen back to their own calls too.
+      const self: RepOption = { id: profile.id, name: `${profile.name} (you)`, role: profile.role || '' };
+      setReps([self, ...others]);
+      // Default to the manager's own recordings; they can switch to any rep.
+      setActiveUserId(profile.id);
     })();
   }, [profile?.id, isManager]);
 

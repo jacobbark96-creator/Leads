@@ -2314,63 +2314,85 @@ function LeadDetailsV2Content() {
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || e.target.files.length === 0 || !lead || !profile) return;
-    const file = e.target.files[0];
-    
+    const selectedFiles = Array.from(e.target.files);
+    const leadId = lead.id;
+    const userId = profile.id;
+    const userName = profile.name;
+
     try {
       setUploadingFile(true);
-      const fileExt = file.name.split('.').pop();
-      const fileName = `${lead.id}/${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;
-      
-      const { error: uploadError } = await supabase.storage
-        .from('lead_documents')
-        .upload(fileName, file);
 
-      if (uploadError) {
-        if (uploadError.message.includes('bucket not found')) {
-           toast.error('Storage bucket "lead_documents" is missing in Supabase.');
-           setUploadingFile(false);
-           return;
+      const uploaded: any[] = [];
+      let failures = 0;
+
+      for (const file of selectedFiles) {
+        try {
+          const fileExt = file.name.split('.').pop();
+          const fileName = `${leadId}/${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;
+
+          const { error: uploadError } = await supabase.storage
+            .from('lead_documents')
+            .upload(fileName, file);
+
+          if (uploadError) {
+            if (uploadError.message.includes('bucket not found')) {
+              toast.error('Storage bucket "lead_documents" is missing in Supabase.');
+              break;
+            }
+            throw uploadError;
+          }
+
+          const { data: { publicUrl } } = supabase.storage
+            .from('lead_documents')
+            .getPublicUrl(fileName);
+
+          let fileType = 'pdf';
+          if (fileExt?.includes('xls') || fileExt?.includes('csv')) fileType = 'excel';
+          if (fileExt?.match(/(jpg|jpeg|png|gif)/i)) fileType = 'image';
+
+          const { data: newFile, error: dbError } = await supabase
+            .from('files')
+            .insert([{
+              lead_id: leadId,
+              uploader_id: userId,
+              file_name: file.name,
+              file_url: publicUrl,
+              file_type: fileType,
+              file_size: file.size
+            }])
+            .select()
+            .single();
+
+          if (dbError) throw dbError;
+
+          uploaded.push(newFile);
+
+          // Also log it in notes
+          await supabase.from('lead_notes').insert([{
+            lead_id: leadId,
+            user_id: userId,
+            author_name: userName,
+            content: `📎 Uploaded a file: ${file.name}`
+          }]);
+        } catch (fileError) {
+          console.error(`Failed to upload ${file.name}:`, fileError);
+          failures++;
         }
-        throw uploadError;
       }
 
-      const { data: { publicUrl } } = supabase.storage
-        .from('lead_documents')
-        .getPublicUrl(fileName);
+      if (uploaded.length) {
+        setFiles(prev => [...uploaded, ...prev]);
+      }
 
-      let fileType = 'pdf';
-      if (fileExt?.includes('xls') || fileExt?.includes('csv')) fileType = 'excel';
-      if (fileExt?.match(/(jpg|jpeg|png|gif)/i)) fileType = 'image';
+      if (uploaded.length && !failures) {
+        toast.success(uploaded.length === 1 ? 'File uploaded successfully' : `${uploaded.length} files uploaded successfully`);
+      } else if (uploaded.length && failures) {
+        toast.error(`${uploaded.length} file${uploaded.length > 1 ? 's' : ''} uploaded, ${failures} failed`);
+      } else if (failures) {
+        toast.error(`Failed to upload ${failures} file${failures > 1 ? 's' : ''}`);
+      }
 
-      const { data: newFile, error: dbError } = await supabase
-        .from('files')
-        .insert([{
-          lead_id: lead.id,
-          uploader_id: profile.id,
-          file_name: file.name,
-          file_url: publicUrl,
-          file_type: fileType,
-          file_size: file.size
-        }])
-        .select()
-        .single();
-
-      if (dbError) throw dbError;
-
-      setFiles(prev => [newFile, ...prev]);
-      
-      // Also log it in notes
-      await supabase.from('lead_notes').insert([{
-        lead_id: lead.id,
-        user_id: profile.id,
-        author_name: profile.name,
-        content: `📎 Uploaded a file: ${file.name}`
-      }]);
-      
-      toast.success('File uploaded successfully');
-      router.refresh();
-    } catch (error: any) {
-      toast.error('Failed to upload file: ' + error.message);
+      if (uploaded.length) router.refresh();
     } finally {
       setUploadingFile(false);
       // Reset input
@@ -3424,7 +3446,7 @@ function LeadDetailsV2Content() {
                 <h3 className="text-xs font-semibold text-gray-900 uppercase tracking-wider">Files & Documents</h3>
                 <label className="text-blue-600 hover:text-blue-700 bg-blue-50 p-1 rounded-md transition-colors cursor-pointer relative">
                   <Plus className="w-3.5 h-3.5" />
-                  <input type="file" accept=".pdf,.xlsx,.csv,image/*" onChange={handleFileUpload} disabled={uploadingFile} className="hidden" />
+                  <input type="file" accept=".pdf,.xlsx,.csv,image/*" multiple onChange={handleFileUpload} disabled={uploadingFile} className="hidden" />
                   {uploadingFile && <span className="absolute -top-1 -right-1 flex h-2 w-2"><span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span><span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span></span>}
                 </label>
               </div>

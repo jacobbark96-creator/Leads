@@ -3,7 +3,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { GoogleMap, useJsApiLoader, Marker, InfoWindow, Circle, MarkerClusterer } from '@react-google-maps/api';
 import { supabase } from '../../../../lib/supabase';
 import { Client, Lead } from '../../../../types';
-import { MapPin, Star, Briefcase, Filter, Info, Home } from 'lucide-react';
+import { MapPin, Star, Briefcase, Filter, Info, Home, Flag, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import { useRouter } from 'next/navigation';
@@ -76,7 +76,9 @@ export default function MapTab() {
 
   const [clients, setClients] = useState<Client[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
-  const [missingCoordsCount, setMissingCoordsCount] = useState(0);
+  const [qualifiedLeads, setQualifiedLeads] = useState<Lead[]>([]);
+  const [missingCoordsLeads, setMissingCoordsLeads] = useState<Lead[]>([]);
+  const [showMissingList, setShowMissingList] = useState(false);
   const [categories, setCategories] = useState<{id: string, name: string}[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [loading, setLoading] = useState(true);
@@ -86,6 +88,7 @@ export default function MapTab() {
   const [map, setMap] = useState<google.maps.Map | null>(null);
   const [showContractors, setShowContractors] = useState(true);
   const [showMarketedLeads, setShowMarketedLeads] = useState(true);
+  const [showQualifiedLeads, setShowQualifiedLeads] = useState(true);
 
   const onLoad = React.useCallback(function callback(m: google.maps.Map) {
     setMap(m);
@@ -180,11 +183,33 @@ export default function MapTab() {
       const { data: leadsData, error: leadsError } = await leadsQuery;
 
       if (leadsError) throw leadsError;
-      
+
+      // Fetch qualified leads that have not been marketed yet
+      let qualifiedQuery = supabase
+        .from('leads')
+        .select('*')
+        .eq('status', 'qualified')
+        .eq('is_marketed', false)
+        .is('client_id', null);
+
+      if (profile?.role === 'super_admin' && activeDivisionId !== 'all') {
+        qualifiedQuery = qualifiedQuery.eq('division_id', activeDivisionId);
+      }
+
+      const { data: qualifiedData, error: qualifiedError } = await qualifiedQuery;
+
+      if (qualifiedError) throw qualifiedError;
+
+      const hasCoords = (l: Lead) => Boolean(l.latitude && l.longitude);
       const allLeads = (leadsData as Lead[]) || [];
-      const validLeads = allLeads.filter(l => l.latitude && l.longitude);
-      setLeads(validLeads);
-      setMissingCoordsCount(allLeads.length - validLeads.length);
+      const allQualified = (qualifiedData as Lead[]) || [];
+
+      setLeads(allLeads.filter(hasCoords));
+      setQualifiedLeads(allQualified.filter(hasCoords));
+      setMissingCoordsLeads([
+        ...allLeads.filter(l => !hasCoords(l)),
+        ...allQualified.filter(l => !hasCoords(l)),
+      ]);
 
     } catch (error: any) {
       toast.error('Failed to load map data: ' + error.message);
@@ -284,6 +309,23 @@ export default function MapTab() {
     });
   }, [leads, selectedCategory, showMarketedLeads]);
 
+  const filteredQualifiedLeads = useMemo(() => {
+    if (!showQualifiedLeads) return [];
+    const result = selectedCategory === 'all'
+      ? qualifiedLeads
+      : qualifiedLeads.filter(l => l.category_id === selectedCategory);
+
+    // Calculate overlaps for identical coordinates
+    const locationCounts: Record<string, number> = {};
+    return result.map(lead => {
+      const locKey = `${lead.latitude},${lead.longitude}`;
+      if (!locationCounts[locKey]) locationCounts[locKey] = 0;
+      const overlapIndex = locationCounts[locKey];
+      locationCounts[locKey]++;
+      return { ...lead, overlapIndex };
+    });
+  }, [qualifiedLeads, selectedCategory, showQualifiedLeads]);
+
   // Helper to accurately calculate distance between two coordinates
   const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number) => {
     const R = 3958.8; // Radius of the earth in miles
@@ -295,6 +337,20 @@ export default function MapTab() {
       Math.sin(dLon/2) * Math.sin(dLon/2);
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a)); 
     return R * c; // Distance in miles
+  };
+
+  // Whether a lead falls inside the currently selected contractor's radius
+  const withinSelectedClientRadius = (lead: Lead) => {
+    const mapArea = (selectedClient as any)?.primary_map_area;
+    if (!mapArea) return true;
+    const radiusInMiles = mapArea.radius === 99999 ? 500 : (mapArea.radius || 30);
+    const distance = calculateDistance(
+      Number(mapArea.lat),
+      Number(mapArea.lng),
+      Number(lead.latitude),
+      Number(lead.longitude)
+    );
+    return distance <= radiusInMiles;
   };
 
   if (loadError) {
@@ -381,19 +437,30 @@ export default function MapTab() {
                 </div>
                 <span className="text-sm font-medium opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">Marketed Leads</span>
               </button>
+              <button 
+                onClick={() => setShowQualifiedLeads(!showQualifiedLeads)}
+                className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${showQualifiedLeads ? 'text-gray-900 bg-gray-50/50 hover:bg-gray-100' : 'text-gray-400 opacity-60 hover:bg-gray-50'}`}
+              >
+                <Flag className={`w-5 h-5 flex-shrink-0 ${showQualifiedLeads ? 'fill-yellow-400 text-yellow-500' : 'fill-gray-300 text-gray-300'}`} />
+                <span className="text-sm font-medium opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">Qualified Leads</span>
+              </button>
             </div>
           </div>
         </div>
 
-        {missingCoordsCount > 0 && (
+        {missingCoordsLeads.length > 0 && (
           <div className="p-4 border-t border-gray-100">
-            <div className="flex items-center gap-3 text-amber-600">
+            <button
+              onClick={() => setShowMissingList(true)}
+              className="w-full flex items-center gap-3 text-amber-600 hover:text-amber-700 transition-colors"
+              title="View leads without coordinates"
+            >
               <Info className="w-5 h-5 flex-shrink-0" />
-              <div className="opacity-0 group-hover:opacity-100 transition-opacity">
+              <div className="opacity-0 group-hover:opacity-100 transition-opacity text-left">
                 <p className="text-[10px] font-bold uppercase tracking-wider leading-none mb-1">Warning</p>
-                <p className="text-[10px] font-medium leading-tight">{missingCoordsCount} leads missing coords</p>
+                <p className="text-[10px] font-medium leading-tight underline decoration-dotted">{missingCoordsLeads.length} leads missing coords</p>
               </div>
-            </div>
+            </button>
           </div>
         )}
       </div>
@@ -474,21 +541,9 @@ export default function MapTab() {
               {filteredLeads.map((lead: any) => {
                 const direction = lead.overlapIndex % 2 === 1 ? 'left' : 'right';
                 const color = getLeadColor(lead.category_id);
-                
-                if (selectedClient && (selectedClient as any).primary_map_area) {
-                  const mapArea = (selectedClient as any).primary_map_area;
-                  const radiusInMiles = mapArea.radius === 99999 ? 500 : (mapArea.radius || 30);
-                  
-                  const distance = calculateDistance(
-                    Number(mapArea.lat), 
-                    Number(mapArea.lng), 
-                    Number(lead.latitude), 
-                    Number(lead.longitude)
-                  );
-                  
-                  if (distance > radiusInMiles) {
-                    return null;
-                  }
+
+                if (!withinSelectedClientRadius(lead)) {
+                  return null;
                 }
 
                 return (
@@ -497,6 +552,30 @@ export default function MapTab() {
                     position={{ lat: Number(lead.latitude), lng: Number(lead.longitude) }}
                     title={lead.company || lead.name || 'Lead'}
                     icon={createFlagIcon(color, direction)}
+                    onClick={() => {
+                      setSelectedLead(lead);
+                      setSelectedClient(null);
+                    }}
+                  />
+                );
+              })}
+            </>
+
+            {/* Render Qualified (Not Marketed) Leads as yellow flags */}
+            <>
+              {filteredQualifiedLeads.map((lead: any) => {
+                const direction = lead.overlapIndex % 2 === 1 ? 'left' : 'right';
+
+                if (!withinSelectedClientRadius(lead)) {
+                  return null;
+                }
+
+                return (
+                  <Marker
+                    key={lead.id}
+                    position={{ lat: Number(lead.latitude), lng: Number(lead.longitude) }}
+                    title={lead.company || lead.name || 'Qualified Lead'}
+                    icon={createFlagIcon('#EAB308', direction)}
                     onClick={() => {
                       setSelectedLead(lead);
                       setSelectedClient(null);
@@ -550,10 +629,20 @@ export default function MapTab() {
             {selectedLead && selectedLead.latitude && selectedLead.longitude && (
                 <div>
                   <div className="flex justify-between items-start mb-2 mt-1">
-                    <div className="bg-blue-100 text-blue-800 text-[10px] font-bold px-2 py-0.5 rounded-full inline-block">
-                      MARKETED LEAD
-                    </div>
-                    <h3 className="font-bold text-lg text-gray-900">£{selectedLead.exclusive_price || selectedLead.price || '135.00'}</h3>
+                    {selectedLead.is_marketed ? (
+                      <div className="bg-blue-100 text-blue-800 text-[10px] font-bold px-2 py-0.5 rounded-full inline-block">
+                        MARKETED LEAD
+                      </div>
+                    ) : (
+                      <div className="bg-yellow-100 text-yellow-800 text-[10px] font-bold px-2 py-0.5 rounded-full inline-block">
+                        QUALIFIED LEAD
+                      </div>
+                    )}
+                    {selectedLead.is_marketed ? (
+                      <h3 className="font-bold text-lg text-gray-900">£{selectedLead.exclusive_price || selectedLead.price || '135.00'}</h3>
+                    ) : (
+                      <span className="text-[10px] font-semibold text-yellow-700 bg-yellow-50 px-2 py-0.5 rounded-full whitespace-nowrap">Not marketed</span>
+                    )}
                   </div>
 
                   <div className="mb-3">
@@ -599,6 +688,55 @@ export default function MapTab() {
                   </a>
                 </div>
             )}
+          </div>
+        )}
+
+        {/* Leads missing coordinates */}
+        {showMissingList && (
+          <div
+            className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4"
+            onClick={() => setShowMissingList(false)}
+          >
+            <div
+              className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[80vh] flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between p-4 border-b border-gray-100">
+                <div>
+                  <h2 className="font-bold text-gray-900">Leads missing coordinates</h2>
+                  <p className="text-xs text-gray-500">
+                    {missingCoordsLeads.length} lead{missingCoordsLeads.length === 1 ? '' : 's'} can’t be shown on the map
+                  </p>
+                </div>
+                <button
+                  onClick={() => setShowMissingList(false)}
+                  className="text-gray-400 hover:text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-full p-1 transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="overflow-y-auto divide-y divide-gray-100">
+                {missingCoordsLeads.map((lead) => (
+                  <div key={lead.id} className="p-3 flex items-start justify-between gap-3 hover:bg-gray-50">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-sm text-gray-900 truncate">
+                        {lead.company || lead.name || 'Unknown lead'}
+                      </p>
+                      {lead.company && lead.name && (
+                        <p className="text-xs text-blue-600 truncate">{lead.name}</p>
+                      )}
+                      <p className="text-xs text-gray-500 truncate">{lead.location || 'No address'}</p>
+                    </div>
+                    <a
+                      href={`/sales-crm/lead-v2?id=${lead.id}`}
+                      className="text-xs font-semibold text-blue-600 hover:text-blue-700 whitespace-nowrap"
+                    >
+                      Open
+                    </a>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         )}
       </div>

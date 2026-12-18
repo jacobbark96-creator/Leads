@@ -441,7 +441,7 @@ export default function MapTab() {
                 onClick={() => setShowQualifiedLeads(!showQualifiedLeads)}
                 className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${showQualifiedLeads ? 'text-gray-900 bg-gray-50/50 hover:bg-gray-100' : 'text-gray-400 opacity-60 hover:bg-gray-50'}`}
               >
-                <Flag className={`w-5 h-5 flex-shrink-0 ${showQualifiedLeads ? 'fill-yellow-400 text-yellow-500' : 'fill-gray-300 text-gray-300'}`} />
+                <Flag className={`w-5 h-5 flex-shrink-0 ${showQualifiedLeads ? 'fill-emerald-500 text-emerald-600' : 'fill-gray-300 text-gray-300'}`} />
                 <span className="text-sm font-medium opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">Qualified Leads</span>
               </button>
             </div>
@@ -575,7 +575,7 @@ export default function MapTab() {
                     key={lead.id}
                     position={{ lat: Number(lead.latitude), lng: Number(lead.longitude) }}
                     title={lead.company || lead.name || 'Qualified Lead'}
-                    icon={createFlagIcon('#EAB308', direction)}
+                    icon={createFlagIcon('#10B981', direction)}
                     onClick={() => {
                       setSelectedLead(lead);
                       setSelectedClient(null);
@@ -634,14 +634,14 @@ export default function MapTab() {
                         MARKETED LEAD
                       </div>
                     ) : (
-                      <div className="bg-yellow-100 text-yellow-800 text-[10px] font-bold px-2 py-0.5 rounded-full inline-block">
+                      <div className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-full inline-block">
                         QUALIFIED LEAD
                       </div>
                     )}
                     {selectedLead.is_marketed ? (
                       <h3 className="font-bold text-lg text-gray-900">£{selectedLead.exclusive_price || selectedLead.price || '135.00'}</h3>
                     ) : (
-                      <span className="text-[10px] font-semibold text-yellow-700 bg-yellow-50 px-2 py-0.5 rounded-full whitespace-nowrap">Not marketed</span>
+                      <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full whitespace-nowrap">Not marketed</span>
                     )}
                   </div>
 
